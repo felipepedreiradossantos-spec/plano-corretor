@@ -13,10 +13,9 @@ p{margin:.35rem 0}
 .topo{background:var(--navy);color:#fff;padding:10px 16px 12px;position:sticky;top:0;z-index:20}
 .topo-l1{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .marca{font-weight:650;letter-spacing:.2px;font-size:1.05rem}
-.perfil{display:flex;background:rgba(255,255,255,.12);border-radius:8px;padding:2px}
-.perfil button{border:0;background:transparent;color:#dbe4f0;font:inherit;font-size:.85rem;padding:6px 12px;border-radius:6px;cursor:pointer}
-.perfil button[aria-pressed=true]{background:#fff;color:var(--navy);font-weight:600}
+.demo{font-size:.72rem;color:#dbe4f0;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:2px 8px}
 .quem{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:.85rem;color:#dbe4f0}
+.quem label{color:#dbe4f0;font-size:.8rem;margin:0;white-space:nowrap}
 .quem select{flex:1;background:#fff;color:var(--ink);border:0;border-radius:6px;padding:6px 8px;font:inherit;font-size:.9rem}
 #app{padding:14px 16px 8px;max-width:720px;margin:0 auto}
 .rodape{max-width:720px;margin:0 auto;padding:6px 16px 14px;text-align:center;color:var(--muted);font-size:.78rem}
@@ -120,3 +119,14 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:.
 label.check input{width:auto}
 #depois.foco{border-color:var(--green);background:var(--green-bg)}
 details.card summary{cursor:pointer;color:var(--navy);font-weight:600}
+.pessoa{padding:8px 0;border-bottom:1px solid var(--line)}
+.pessoa:last-of-type{border-bottom:0}
+.pessoa .linha{border-bottom:0;padding:0}
+.vinc{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px}
+h2.grupo{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:18px 2px 8px;font-size:1rem;color:var(--navy)}
+.mes{padding:8px 0;border-bottom:1px solid var(--line)}
+.mes:last-child{border-bottom:0}
+.mes-l{display:flex;justify-content:space-between;gap:8px}
+.mes-l .v{font-weight:600}
+.item{display:flex;justify-content:space-between;gap:8px;font-size:.85rem;padding:3px 0 0 8px;color:var(--ink)}
+.item .v{white-space:nowrap}

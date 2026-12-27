@@ -8,8 +8,8 @@
   function p(id, descricao, dias, valor, recebida) {
     return { id, descricao, data: addDias(H, dias), valor, recebida, recebidaEm: recebida ? addDias(H, dias) : '', pagador: '' };
   }
-  function c(id, apelido, whats, empNome, etapa, obs, dias, hist) {
-    return { id, apelido, whats, empNome, etapa, obs, proximo: addDias(H, dias), ativo: true, corretor: 'Ana Souza',
+  function c(id, apelido, whats, empNome, etapa, obs, dias, hist, corretor, imobId) {
+    return { id, apelido, whats, empNome, etapa, obs, proximo: addDias(H, dias), ativo: true, corretor: corretor || 'Ana Souza', imobId: imobId || 'i1',
       historico: hist.map(([d, e]) => ({ data: addDias(H, d), etapa: e, acao: 'contato' })) };
   }
   let H = '';
@@ -22,10 +22,20 @@
     make(hoje) {
       H = hoje;
       return {
-        versao: 2,
+        versao: 3,
+        imobiliarias: [
+          { id: 'i1', nome: 'Imobiliária Boa Vista', cidade: 'Salvador', financeiro: 'Paula (financeiro), (71) 3333-0000', comissaoPadrao: 4, rateioPadrao: { corretor: 50, captador: 10, imobiliaria: 40 } },
+          { id: 'i2', nome: 'Lar Litoral Imóveis', cidade: 'Lauro de Freitas', financeiro: 'Rogério, (71) 3444-0000', comissaoPadrao: 5, rateioPadrao: { corretor: 40, captador: 10, imobiliaria: 50 } }
+        ],
+        corretores: [
+          { id: 'k1', nome: 'Ana Souza', apelido: 'Ana', whats: '71 99811-2233', ativo: true, vinculos: [{ imobId: 'i1', desde: addDias(hoje, -400), pct: null }, { imobId: 'i2', desde: addDias(hoje, -120), pct: 45 }] },
+          { id: 'k2', nome: 'Carlos Lima', apelido: 'Carlos', whats: '71 99722-3344', ativo: true, vinculos: [{ imobId: 'i1', desde: addDias(hoje, -300), pct: null }] },
+          { id: 'k3', nome: 'Juliana Reis', apelido: 'Ju', whats: '71 99633-4455', ativo: true, vinculos: [{ imobId: 'i2', desde: addDias(hoje, -200), pct: null }] },
+          { id: 'k4', nome: 'Marcos Teles', apelido: 'Marcos', whats: '', ativo: true, vinculos: [{ imobId: 'i1', desde: addDias(hoje, -30), pct: null }] }
+        ],
         empreendimentos: [
           {
-            id: 'e1', construtora: 'Construtora A', nome: 'Residencial Parque das Mangueiras', bairro: 'Portão', cidade: 'Lauro de Freitas',
+            id: 'e1', imobId: 'i2', construtora: 'Construtora A', nome: 'Residencial Parque das Mangueiras', bairro: 'Portão', cidade: 'Lauro de Freitas',
             status: 'em_obra', dataTabela: addDias(hoje, -8), ato: 3500, parcelasMax: 60,
             condicao: 'Entrada parcelada em até 60x até a entrega das chaves. Condição de exemplo, confira a propaganda vigente da construtora.',
             fotos: [],
@@ -36,7 +46,7 @@
             ]
           },
           {
-            id: 'e2', construtora: 'Construtora B', nome: 'Mirante das Palmeiras', bairro: 'Cabula', cidade: 'Salvador',
+            id: 'e2', imobId: 'i1', construtora: 'Construtora B', nome: 'Mirante das Palmeiras', bairro: 'Cabula', cidade: 'Salvador',
             status: 'lancamento', dataTabela: addDias(hoje, -3), ato: 2900, parcelasMax: 100,
             condicao: 'Lançamento com entrada em até 100x. Condição de exemplo, confira a propaganda vigente da construtora.',
             fotos: [],
@@ -46,7 +56,7 @@
             ]
           },
           {
-            id: 'e3', construtora: 'Construtora A', nome: 'Condomínio Vista Verde', bairro: 'Piatã', cidade: 'Salvador',
+            id: 'e3', imobId: 'i1', construtora: 'Construtora A', nome: 'Condomínio Vista Verde', bairro: 'Piatã', cidade: 'Salvador',
             status: 'pronto', dataTabela: addDias(hoje, -46), ato: 5000, parcelasMax: 12,
             condicao: 'Unidades prontas para morar, entrada em até 12x. Condição de exemplo. A tabela está desatualizada: confira antes de usar.',
             fotos: [],
@@ -57,32 +67,31 @@
           }
         ],
         vendas: [
-          { id: 'v1', cliente: 'Casal Silva', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '2 quartos, 41,5 m²', valor: 215000, pct: 4, corretor: 'Ana Souza', captador: 'Carlos Lima', parceiro: '', rateio: { corretor: 50, captador: 10, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -40),
-            parcelas: [p('p1', '1ª parcela', -12, 4300, true), p('p2', '2ª parcela', -2, 4300, true)] },
-          { id: 'v2', cliente: 'Dona Marta', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos, 38,9 m²', valor: 199000, pct: 4, corretor: 'Carlos Lima', captador: '', parceiro: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -25),
+          { id: 'v1', imobId: 'i2', corretorId: 'k1', cliente: 'Casal Silva', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '2 quartos, 41,5 m²', valor: 215000, pct: 5, corretor: 'Ana Souza', captador: '', parceiro: '', rateio: { corretor: 45, captador: 0, imobiliaria: 55, parceiro: 0 }, data: addDias(hoje, -40),
+            parcelas: [p('p1', '1ª parcela', -12, 5375, true), p('p2', '2ª parcela', -2, 5375, true)] },
+          { id: 'v2', imobId: 'i1', corretorId: 'k2', cliente: 'Dona Marta', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos, 38,9 m²', valor: 199000, pct: 4, corretor: 'Carlos Lima', captador: '', parceiro: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -25),
             parcelas: [p('p3', '1ª parcela', -3, 3980, true), p('p4', '2ª parcela', 27, 3980, false)] },
-          { id: 'v3', cliente: 'João (Cabula)', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos (suíte), 43,6 m²', valor: 227000, pct: 4, corretor: 'Ana Souza', captador: '', parceiro: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -9),
+          { id: 'v3', imobId: 'i1', corretorId: 'k1', cliente: 'João (Cabula)', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos (suíte), 43,6 m²', valor: 227000, pct: 4, corretor: 'Ana Souza', captador: '', parceiro: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -9),
             parcelas: [p('p5', 'Assinatura do contrato', -4, 4540, false), p('p6', 'Aprovação do banco', 21, 4540, false)] },
-          { id: 'v4', cliente: 'Família Rocha', empId: 'e3', empNome: 'Condomínio Vista Verde', unidade: '3 quartos, 61 m²', valor: 318000, pct: 4, corretor: 'Carlos Lima', captador: 'Ana Souza', parceiro: '', rateio: { corretor: 50, captador: 10, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -70),
+          { id: 'v4', imobId: 'i1', corretorId: 'k2', cliente: 'Família Rocha', empId: 'e3', empNome: 'Condomínio Vista Verde', unidade: '3 quartos, 61 m²', valor: 318000, pct: 4, corretor: 'Carlos Lima', captador: 'Ana Souza', parceiro: '', rateio: { corretor: 50, captador: 10, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -70),
             parcelas: [p('p7', 'Parcela única', -45, 12720, true)] },
           // Venda em parceria: outro corretor trouxe o cliente e fica com parte da comissao.
-          { id: 'v5', cliente: 'Rafael e Bia', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '3 quartos, 54,8 m²', valor: 279000, pct: 5, corretor: 'Ana Souza', captador: '', parceiro: 'Paulo Mendes (parceiro)', rateio: { corretor: 35, captador: 0, imobiliaria: 40, parceiro: 25 }, data: addDias(hoje, -6),
-            parcelas: [p('p8', '1ª parcela', 9, 6975, false), p('p9', '2ª parcela', 39, 6975, false)] }
+          { id: 'v5', imobId: 'i2', corretorId: 'k1', cliente: 'Rafael e Bia', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '3 quartos, 54,8 m²', valor: 279000, pct: 5, corretor: 'Ana Souza', captador: '', parceiro: 'Paulo Mendes (parceiro)', rateio: { corretor: 35, captador: 0, imobiliaria: 40, parceiro: 25 }, data: addDias(hoje, -6),
+            parcelas: [p('p8', '1ª parcela', 9, 6975, false), p('p9', '2ª parcela', 39, 6975, false)] },
+          { id: 'v6', imobId: 'i2', corretorId: 'k3', cliente: 'Leandro', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '2 quartos com varanda, 45,2 m²', valor: 238000, pct: 5, corretor: 'Juliana Reis', captador: 'Ana Souza', parceiro: '', rateio: { corretor: 40, captador: 10, imobiliaria: 50, parceiro: 0 }, data: addDias(hoje, -3),
+            parcelas: [p('p10', '1ª parcela', 55, 5950, false), p('p11', '2ª parcela', 85, 5950, false)] }
         ],
         contatos: [
           c('c1', 'Bruna', '71 99876-1234', 'Mirante das Palmeiras', 'simulacao', 'Ganha cerca de R$ 4 mil, quer 2 quartos.', 0, [[-5, 'novo']]),
           c('c2', 'Seu Antônio', '', 'Condomínio Vista Verde', 'documentos', 'Falta o comprovante de renda.', -2, [[-9, 'novo'], [-4, 'simulacao']]),
-          c('c3', 'Lívia', '71 98765-4321', 'Residencial Parque das Mangueiras', 'novo', 'Veio pela indicação da Dona Marta.', 1, []),
-          c('c4', 'Marcos e Jéssica', '71 99123-4567', 'Mirante das Palmeiras', 'aprovacao', 'Análise na Caixa desde a semana passada.', 3, [[-12, 'novo'], [-8, 'simulacao'], [-5, 'documentos']]),
-          c('c5', 'Dona Célia', '', 'Residencial Parque das Mangueiras', 'assinatura', 'Prefere conversar depois das 18h.', 6, [[-20, 'novo'], [-10, 'aprovacao']])
+          c('c3', 'Lívia', '71 98765-4321', 'Residencial Parque das Mangueiras', 'novo', 'Veio pela indicação da Dona Marta.', 1, [], 'Ana Souza', 'i2'),
+          c('c4', 'Marcos e Jéssica', '71 99123-4567', 'Mirante das Palmeiras', 'aprovacao', 'Análise na Caixa desde a semana passada.', 3, [[-12, 'novo'], [-8, 'simulacao'], [-5, 'documentos']], 'Carlos Lima'),
+          c('c5', 'Dona Célia', '', 'Residencial Parque das Mangueiras', 'assinatura', 'Prefere conversar depois das 18h.', 6, [[-20, 'novo'], [-10, 'aprovacao']], 'Ana Souza', 'i2')
         ],
         ajustes: {
-          imobiliaria: 'Imobiliária Exemplo',
           // Valores de referencia editaveis. Confira as taxas atuais no site da Caixa/gov.br.
           taxas: [{ ate: 2850, taxa: 4.25 }, { ate: 4700, taxa: 5.5 }, { ate: 8600, taxa: 7.66 }, { ate: 12000, taxa: 10 }],
           sistema: 'price', prazo: 420, pctFin: 80, pctRenda: 30,
-          comissaoPadrao: 4, rateioPadrao: { corretor: 50, captador: 10, imobiliaria: 40 },
-          corretores: ['Ana Souza', 'Carlos Lima'],
           modelos: null // null = modelos padrao (Regras.MODELOS); o corretor pode editar em Ajustes
         }
       };

@@ -1,7 +1,7 @@
 /* Plano Corretor (versao de demonstracao). HTML + JS puro, dados no localStorage. */
 (function () {
   'use strict';
-  const C = window.Calc, S = window.Seed, R = window.Regras;
+  const C = window.Calc, S = window.Seed, R = window.Regras, E = window.Equipe;
   const KEY = 'planocorretor.v1', UIKEY = 'planocorretor.ui.v1';
 
   // ---------- util ----------
@@ -25,61 +25,72 @@
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { storageOk = false; memStore[k] = v; } }
 
   function normalizar(d) {
-    if (!d || typeof d !== 'object' || !Array.isArray(d.empreendimentos) || !Array.isArray(d.vendas) || !d.ajustes || typeof d.ajustes !== 'object') return null;
+    if (!d || typeof d !== 'object' || !Array.isArray(d.empreendimentos) || !Array.isArray(d.vendas)) return null;
+    // Versao 1/2 -> 3: imobiliarias e corretores com vinculos (v1/v2 viram a "Imobiliaria Exemplo").
+    d = E.migrarV3(Object.assign({}, d, { ajustes: d.ajustes && typeof d.ajustes === 'object' ? d.ajustes : {} }), uid);
     const base = S.make(S.hoje()).ajustes;
     const a = Object.assign({}, base, d.ajustes);
-    a.rateioPadrao = Object.assign({}, base.rateioPadrao, a.rateioPadrao || {});
     if (!Array.isArray(a.taxas) || !a.taxas.length) a.taxas = base.taxas;
     a.taxas = a.taxas.map((t) => ({ ate: Number(t.ate) || 0, taxa: Number(t.taxa) || 0 })).filter((t) => t.ate > 0);
-    if (!Array.isArray(a.corretores)) a.corretores = [];
-    a.corretores = a.corretores.map(String).filter(Boolean);
     a.sistema = a.sistema === 'sac' ? 'sac' : 'price';
     // Modelos de mensagem: guarda so o que o corretor mudou; o resto sai do padrao.
     const mods = {};
     if (a.modelos && typeof a.modelos === 'object') Object.keys(a.modelos).forEach((k) => { if ((R.ETAPAS[k] || k === 'cobranca') && typeof a.modelos[k] === 'string' && a.modelos[k].trim()) mods[k] = a.modelos[k].slice(0, 600); });
     a.modelos = mods;
     const emps = d.empreendimentos.filter((e) => e && typeof e === 'object').map((e) => ({
-      id: String(e.id || uid()), construtora: String(e.construtora || ''), nome: String(e.nome || 'Sem nome'), bairro: String(e.bairro || ''), cidade: String(e.cidade || ''),
+      id: String(e.id || uid()), imobId: String(e.imobId || ''), construtora: String(e.construtora || ''), nome: String(e.nome || 'Sem nome'), bairro: String(e.bairro || ''), cidade: String(e.cidade || ''),
       status: STATUS_EMP[e.status] ? e.status : 'lancamento', dataTabela: String(e.dataTabela || ''), ato: Number(e.ato) || 0, parcelasMax: Math.max(1, parseInt(e.parcelasMax, 10) || 1),
       condicao: String(e.condicao || ''), fotos: Array.isArray(e.fotos) ? e.fotos.map(String).filter((u) => /^https?:\/\//i.test(u)) : [],
       unidades: (Array.isArray(e.unidades) ? e.unidades : []).filter((u) => u && typeof u === 'object').map((u) => ({ id: String(u.id || uid()), tipologia: String(u.tipologia || ''), m2: Number(u.m2) || 0, preco: Number(u.preco) || 0, avaliacao: Number(u.avaliacao) || 0 }))
     }));
-    // Versao 1 -> 2: recebimentos viram parcelas recebidas, venda ganha parceiro; contatos entram.
-    const m = R.migrarDados(d, uid);
-    const vendas = m.vendas.filter((v) => { try { C.ratear(1, v.rateio); return true; } catch (e) { return false; } });
-    return { versao: 2, empreendimentos: emps, vendas, contatos: m.contatos, ajustes: a };
+    const vendas = d.vendas.filter((v) => { try { C.ratear(1, v.rateio); return true; } catch (e) { return false; } });
+    return { versao: 3, imobiliarias: d.imobiliarias, corretores: d.corretores, empreendimentos: emps, vendas, contatos: d.contatos, ajustes: a };
   }
 
   let db, ui;
   function carregar() {
     let d = null;
     try { const raw = lsGet(KEY); if (raw) d = normalizar(JSON.parse(raw)); } catch (e) { d = null; }
-    const migrou = d && (function () { try { return JSON.parse(lsGet(KEY)).versao !== 2; } catch (e) { return false; } })();
+    const migrou = d && (function () { try { return JSON.parse(lsGet(KEY)).versao !== 3; } catch (e) { return false; } })();
     db = d || normalizar(S.make(S.hoje()));
     if (!d || migrou) salvar();
     let u = {};
     try { const raw = lsGet(UIKEY); if (raw) u = JSON.parse(raw) || {}; } catch (e) { u = {}; }
-    ui = Object.assign({ perfil: 'imobiliaria', corretor: '', minha: '', sim: { empId: '', unitId: '', renda: '', cliente: '' } }, u);
+    ui = Object.assign({ perfil: '', corretor: '', minha: '', sim: { empId: '', unitId: '', renda: '', cliente: '' } }, u);
     if (!ui.sim || typeof ui.sim !== 'object') ui.sim = { empId: '', unitId: '', renda: '', cliente: '' };
     ajustarUi();
   }
   function salvar() { try { lsSet(KEY, JSON.stringify(db)); } catch (e) { storageOk = false; } }
   function salvarUi() { try { lsSet(UIKEY, JSON.stringify(ui)); } catch (e) { /* sem persistencia de interface */ } }
+  // Perfil da demonstracao: 'imob:<id>' (uma imobiliaria) ou 'cor:<id>' (um corretor).
   function ajustarUi() {
-    if (ui.perfil !== 'corretor') ui.perfil = 'imobiliaria';
-    if (!db.ajustes.corretores.includes(ui.corretor)) ui.corretor = db.ajustes.corretores[0] || '';
-    if (!pessoasMinha().includes(ui.minha)) ui.minha = db.ajustes.corretores[0] || '';
+    const p = String(ui.perfil || '');
+    if (p.startsWith('imob:') && E.imobPorId(db, p.slice(5))) { /* ok */ } else if (p.startsWith('cor:') && E.corPorId(db, p.slice(4))) { /* ok */ } else {
+      const antigo = p === 'corretor' && db.corretores.find((c) => c.nome === ui.corretor);
+      ui.perfil = antigo ? 'cor:' + antigo.id : 'imob:' + db.imobiliarias[0].id;
+    }
+    delete ui.corretor;
+    if (ehImob() && !pessoasMinha().includes(ui.minha)) ui.minha = pessoasMinha()[0] || '';
+    if (ui.sim.empId && !empsVisiveis().some((e) => e.id === ui.sim.empId)) { ui.sim.empId = ''; ui.sim.unitId = ''; }
   }
-  // Nomes que podem ter comissao: corretores cadastrados e parceiros que aparecem nas vendas.
+  const ehImob = () => String(ui.perfil).startsWith('imob:');
+  const imobAtual = () => (ehImob() ? E.imobPorId(db, ui.perfil.slice(5)) : null);
+  const corAtual = () => (ehImob() ? null : E.corPorId(db, ui.perfil.slice(4)));
+  const nomeCor = () => { const c = corAtual(); return c ? c.nome : ''; };
+  const nomeImob = (id) => { const i = E.imobPorId(db, id); return i ? i.nome : 'Sem imobiliária'; };
+  // Imobiliarias que o perfil enxerga: a propria, ou as do corretor.
+  const imobsVisiveis = () => (ehImob() ? [imobAtual()] : E.imobsDoCorretor(db, corAtual().id));
+  const idsVisiveis = () => imobsVisiveis().map((i) => i.id);
+  const empsVisiveis = () => { const ids = idsVisiveis(); return db.empreendimentos.filter((e) => ids.includes(e.imobId)); };
+  // Nomes que podem ter comissao nesta imobiliaria: corretores vinculados e parceiros das vendas dela.
   function pessoasMinha() {
-    const s = db.ajustes.corretores.slice();
-    db.vendas.forEach((v) => { if (v.parceiro && !s.includes(v.parceiro)) s.push(v.parceiro); });
+    const im = imobAtual(); if (!im) return [];
+    const s = E.corretoresDaImob(db, im.id).map((c) => c.nome);
+    E.vendasDaImob(db.vendas, im.id).forEach((v) => [v.corretor, v.captador, v.parceiro].forEach((n) => { if (n && !s.includes(n)) s.push(n); }));
     return s;
   }
-  const quemMinha = () => (ehImob() ? ui.minha : ui.corretor);
   const modelo = (k) => (db.ajustes.modelos && db.ajustes.modelos[k]) || (k === 'cobranca' ? R.MODELO_COBRANCA : R.MODELOS[k]);
   const fmtWhats = (n) => { const d = String(n || '').replace(/^55/, ''); return d.length === 11 ? '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7) : d.length === 10 ? '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6) : ''; };
-  const ehImob = () => ui.perfil === 'imobiliaria';
   const hoje = () => S.hoje();
   const emp = (id) => db.empreendimentos.find((e) => e.id === id);
 
@@ -118,7 +129,7 @@
   function urlBase() { return location.href.split('#')[0]; }
   function planoDaSim(r) {
     const e = r.emp, u = r.un;
-    return { emp: e.nome, cons: e.construtora, bai: e.bairro, cid: e.cidade, st: e.status, un: u.tipologia, m2: u.m2, dt: e.dataTabela, pr: u.preco, at: r.sim.ato, np: r.sim.parcelasEntrada, em: r.sim.entradaMensal, fi: r.sim.financiamento, pf: r.sim.parcelaFin, sis: r.sim.sistema, pz: r.sim.prazo, tx: r.sim.taxaAnual, cond: e.condicao, fotos: (e.fotos || []).slice(0, 4), cli: (ui.sim.cliente || '').trim(), cor: ehImob() ? '' : ui.corretor };
+    return { emp: e.nome, cons: e.construtora, bai: e.bairro, cid: e.cidade, st: e.status, un: u.tipologia, m2: u.m2, dt: e.dataTabela, pr: u.preco, at: r.sim.ato, np: r.sim.parcelasEntrada, em: r.sim.entradaMensal, fi: r.sim.financiamento, pf: r.sim.parcelaFin, sis: r.sim.sistema, pz: r.sim.prazo, tx: r.sim.taxaAnual, cond: e.condicao, fotos: (e.fotos || []).slice(0, 4), cli: (ui.sim.cliente || '').trim(), cor: ehImob() ? '' : nomeCor() };
   }
   function textoWhats(p, link) {
     const local = [p.bai, p.cid].filter(Boolean).join(', ');
@@ -132,7 +143,7 @@
 
   // ---------- simulador ----------
   function simAtual() {
-    const e = emp(ui.sim.empId) || db.empreendimentos[0];
+    const e = emp(ui.sim.empId) || empsVisiveis()[0];
     if (!e) return null;
     const u = e.unidades.find((x) => x.id === ui.sim.unitId) || e.unidades[0];
     if (!u) return { emp: e, un: null, sim: null };
@@ -169,13 +180,14 @@
     return e.unidades.map((u) => '<option value="' + esc(u.id) + '"' + (u.id === sel ? ' selected' : '') + '>' + esc(u.tipologia + ' · ' + String(u.m2).replace('.', ',') + ' m² · ' + brl(u.preco)) + '</option>').join('');
   }
   function viewSim() {
-    if (!db.empreendimentos.length) return '<div class="cab"><h1>Simulador</h1></div><div class="vazio">Nenhum empreendimento cadastrado. ' + (ehImob() ? 'Cadastre em Empreendimentos.' : 'Peça à imobiliária para cadastrar.') + '</div>';
-    const e = emp(ui.sim.empId) || db.empreendimentos[0];
+    const lista = empsVisiveis();
+    if (!lista.length) return '<div class="cab"><h1>Simulador</h1></div><div class="vazio">Nenhum empreendimento cadastrado. ' + (ehImob() ? 'Cadastre em Empreendimentos.' : 'Peça à imobiliária para cadastrar.') + '</div>';
+    const e = (ui.sim.empId && lista.find((x) => x.id === ui.sim.empId)) || lista[0];
     ui.sim.empId = e.id;
     if (!e.unidades.find((u) => u.id === ui.sim.unitId)) ui.sim.unitId = e.unidades[0] ? e.unidades[0].id : '';
     return '<div class="cab"><h1>Simulador</h1></div>' +
       '<div class="card"><label for="s-emp" style="margin-top:0">Empreendimento</label><select id="s-emp" data-sim="emp">' +
-      db.empreendimentos.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === e.id ? ' selected' : '') + '>' + esc(x.nome + ' (' + x.bairro + ')') + '</option>').join('') + '</select>' +
+      lista.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === e.id ? ' selected' : '') + '>' + esc(x.nome + ' (' + x.bairro + ')' + (ehImob() || imobsVisiveis().length < 2 ? '' : ' · ' + nomeImob(x.imobId))) + '</option>').join('') + '</select>' +
       '<label for="s-un">Unidade</label><select id="s-un" data-sim="unit">' + optsUnidades(e, ui.sim.unitId) + '</select>' +
       '<label for="s-renda">Renda familiar mensal (R$)</label><input id="s-renda" data-sim="renda" inputmode="decimal" autocomplete="off" placeholder="Ex.: 6.500,00" value="' + esc(ui.sim.renda) + '">' +
       '<label for="s-cli">Nome ou apelido do cliente (opcional, aparece no link)</label><input id="s-cli" data-sim="cliente" autocomplete="off" maxlength="40" placeholder="Ex.: Maria" value="' + esc(ui.sim.cliente) + '"></div>' +
@@ -191,17 +203,18 @@
   function viewEmpLista() {
     const novo = ehImob() ? '<button class="btn peq" data-act="emp-novo">+ Novo</button>' : '';
     let h = '<div class="cab"><h1>Empreendimentos</h1>' + novo + '</div>';
-    if (!ehImob()) h += '<p class="sub">Tabelas cadastradas pela imobiliária. Toque num empreendimento para ver as unidades e simular.</p>';
-    if (!db.empreendimentos.length) h += '<div class="vazio">Nenhum empreendimento ainda.' + (ehImob() ? ' Toque em "+ Novo".' : '') + '</div>';
-    h += db.empreendimentos.map((e) => {
+    if (!ehImob()) h += '<p class="sub">Tabelas cadastradas pelas imobiliárias em que você trabalha. Toque num empreendimento para ver as unidades e simular.</p>';
+    const lista = empsVisiveis();
+    if (!lista.length) h += '<div class="vazio">Nenhum empreendimento ainda.' + (ehImob() ? ' Toque em "+ Novo".' : '') + '</div>';
+    h += lista.map((e) => {
       const min = e.unidades.reduce((m, u) => (u.preco && (!m || u.preco < m) ? u.preco : m), 0);
-      return '<div class="card clic" data-act="emp-ver" data-id="' + esc(e.id) + '"><h2>' + esc(e.nome) + '</h2><div class="sub">' + esc(e.construtora) + ' · ' + esc([e.bairro, e.cidade].filter(Boolean).join(', ')) + '</div>' + chipsEmp(e) +
+      return '<div class="card clic" data-act="emp-ver" data-id="' + esc(e.id) + '"><h2>' + esc(e.nome) + '</h2><div class="sub">' + esc(e.construtora) + ' · ' + esc([e.bairro, e.cidade].filter(Boolean).join(', ')) + '</div>' + (ehImob() ? '' : '<div class="mini">' + esc(nomeImob(e.imobId)) + '</div>') + chipsEmp(e) +
         '<div class="linha"><span class="sub">' + e.unidades.length + ' tipologia(s)</span><span class="v">' + (min ? 'a partir de ' + brl(min) : '') + '</span></div></div>';
     }).join('');
     return h;
   }
   function viewEmpDetalhe(id) {
-    const e = emp(id);
+    const e = emp(id) && empsVisiveis().includes(emp(id)) ? emp(id) : null;
     if (!e) return '<div class="vazio">Empreendimento não encontrado. <a href="#/emp">Voltar</a></div>';
     let h = '<div class="cab"><a href="#/emp" class="linkbtn">‹ Empreendimentos</a></div>' +
       '<div class="card"><h1>' + esc(e.nome) + '</h1><div class="sub">' + esc(e.construtora) + ' · ' + esc([e.bairro, e.cidade].filter(Boolean).join(', ')) + '</div>' + chipsEmp(e);
@@ -247,7 +260,8 @@
     if (unidades.some((u) => !(u.preco > 0) || !(u.avaliacao > 0))) return erro('Cada unidade precisa de preço e avaliação maiores que zero.');
     const parc = parseInt(val('#f-parc'), 10);
     if (!(parc >= 1 && parc <= 360)) return erro('O número de parcelas da entrada deve estar entre 1 e 360.');
-    const obj = { id: id || uid(), construtora: val('#f-cons'), nome: val('#f-nome'), bairro: val('#f-bai'), cidade: val('#f-cid'), status: $('#f-st').value, dataTabela: val('#f-dt'), ato: C.parseBRL($('#f-ato').value), parcelasMax: parc, condicao: val('#f-cond'), fotos: $('#f-fotos').value.split('\n').map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x)).slice(0, 6), unidades: unidades.map((u) => ({ id: u.id, tipologia: u.tipologia || 'Unidade', m2: u.m2, preco: u.preco, avaliacao: u.avaliacao })) };
+    const ant = id ? emp(id) : null;
+    const obj = { id: id || uid(), imobId: ant ? ant.imobId : imobAtual().id, construtora: val('#f-cons'), nome: val('#f-nome'), bairro: val('#f-bai'), cidade: val('#f-cid'), status: $('#f-st').value, dataTabela: val('#f-dt'), ato: C.parseBRL($('#f-ato').value), parcelasMax: parc, condicao: val('#f-cond'), fotos: $('#f-fotos').value.split('\n').map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x)).slice(0, 6), unidades: unidades.map((u) => ({ id: u.id, tipologia: u.tipologia || 'Unidade', m2: u.m2, preco: u.preco, avaliacao: u.avaliacao })) };
     const i = db.empreendimentos.findIndex((x) => x.id === obj.id);
     if (i >= 0) db.empreendimentos[i] = obj; else db.empreendimentos.push(obj);
     salvar(); fecharSheet(); render(); toast('Empreendimento salvo.');
@@ -256,10 +270,10 @@
   // ---------- comissoes ----------
   const mesAtual = () => hoje().slice(0, 7);
   function vendasVisiveis() {
-    return ehImob() ? db.vendas : db.vendas.filter((v) => v.corretor === ui.corretor || v.captador === ui.corretor || v.parceiro === ui.corretor);
+    return ehImob() ? E.vendasDaImob(db.vendas, imobAtual().id) : E.vendasDoCorretor(db.vendas, corAtual());
   }
   function viewCom() {
-    const p = C.painel(db.vendas, mesAtual());
+    const p = C.painel(vendasVisiveis(), mesAtual());
     let h = '<div class="cab"><h1>Comissões</h1><button class="btn peq" data-act="venda-nova">+ Registrar venda</button></div>' +
       '<p class="sub">Somente registro de controle. O sistema não movimenta dinheiro.</p>';
     if (ehImob()) {
@@ -267,7 +281,7 @@
       h += '<div class="card"><h2>Por corretor</h2>' + (p.porPessoa.length ? '<table class="tab"><thead><tr><th>Nome</th><th class="d">A receber</th><th class="d">Recebido no mês</th></tr></thead><tbody>' +
         p.porPessoa.map((x) => '<tr><td>' + esc(x.nome) + '</td><td class="d">' + brl(x.aReceber) + '</td><td class="d">' + brl(x.recebidoMes) + '</td></tr>').join('') + '</tbody></table>' : '<div class="vazio">Sem vendas.</div>') + '</div>';
     } else {
-      const eu = p.porPessoa.find((x) => x.nome === ui.corretor) || { aReceber: 0, recebidoMes: 0 };
+      const eu = p.porPessoa.find((x) => x.nome === nomeCor()) || { aReceber: 0, recebidoMes: 0 };
       h += '<div class="num"><div class="card"><div class="rot">Meu a receber</div><div class="val">' + brl(eu.aReceber) + '</div></div><div class="card"><div class="rot">Recebi no mês</div><div class="val">' + brl(eu.recebidoMes) + '</div></div></div>';
     }
     const vs = vendasVisiveis().slice().sort((a, b) => String(b.data).localeCompare(String(a.data)));
@@ -277,7 +291,7 @@
       const total = C.comissaoTotal(v.valor, v.pct), st = STATUS_VENDA[C.statusVenda(v)];
       return '<div class="card clic" data-act="venda-ver" data-id="' + esc(v.id) + '"><div style="display:flex;justify-content:space-between;gap:8px"><h2>' + esc(v.cliente || 'Cliente') + '</h2><span class="chip ' + st[1] + '">' + st[0] + '</span></div>' +
         '<div class="sub">' + esc(v.empNome) + (v.unidade ? ' · ' + esc(v.unidade) : '') + '</div>' +
-        '<div class="linha"><span class="sub">Venda ' + esc(fmtData(v.data)) + ' · ' + esc(v.corretor) + '</span><span class="v">' + brl(total) + '</span></div>' +
+        '<div class="linha"><span class="sub">Venda ' + esc(fmtData(v.data)) + ' · ' + esc(v.corretor) + (ehImob() ? '' : ' · ' + esc(nomeImob(v.imobId))) + '</span><span class="v">' + brl(total) + '</span></div>' +
         '<div class="mini">Recebido ' + brl(C.totalRecebido(v)) + ' de ' + brl(total) + ' (comissão de ' + pctStr(v.pct) + ' sobre ' + brl(v.valor) + ')</div></div>';
     }).join('');
     return h;
@@ -306,10 +320,10 @@
   function sheetVendaVer(id) {
     const v = db.vendas.find((x) => x.id === id); if (!v) return;
     const total = C.comissaoTotal(v.valor, v.pct), rec = C.totalRecebido(v), saldo = Math.max(0, C.r2(total - rec)), st = STATUS_VENDA[C.statusVenda(v)];
-    const pv = R.partesVenda(v, db.ajustes.imobiliaria);
+    const pv = R.partesVenda(v, nomeImob(v.imobId));
     const cad = C.r2((v.parcelas || []).reduce((s, p) => s + (Number(p.valor) || 0), 0)), semParc = Math.max(0, C.r2(total - cad));
     const parcelas = (v.parcelas || []).slice().sort((a, b) => String(a.data).localeCompare(String(b.data)));
-    abrirSheet('<h2>' + esc(v.cliente || 'Cliente') + ' <span class="chip ' + st[1] + '">' + st[0] + '</span></h2><div class="sub">' + esc(v.empNome) + (v.unidade ? ' · ' + esc(v.unidade) : '') + ' · venda em ' + esc(fmtData(v.data)) + '</div>' +
+    abrirSheet('<h2>' + esc(v.cliente || 'Cliente') + ' <span class="chip ' + st[1] + '">' + st[0] + '</span></h2><div class="sub">' + esc(v.empNome) + (v.unidade ? ' · ' + esc(v.unidade) : '') + ' · venda em ' + esc(fmtData(v.data)) + '</div><div class="mini">' + esc(nomeImob(v.imobId)) + '</div>' +
       '<div class="card" style="margin-top:10px"><div class="linha"><span>Valor da venda</span><span class="v">' + brl(v.valor) + '</span></div><div class="linha"><span>Comissão (' + pctStr(v.pct) + ')</span><span class="v">' + brl(total) + '</span></div>' +
       '<h3 style="margin:10px 0 4px">Como a comissão se divide</h3>' + barrasPartes(pv, null) + '</div>' +
       '<div class="card"><h2>Parcelas da comissão</h2><p class="sub">Recebido ' + brl(rec) + ' · falta ' + brl(saldo) + (semParc > 0 ? ' · ' + brl(semParc) + ' ainda sem parcela cadastrada' : '') + '</p>' +
@@ -323,24 +337,60 @@
       '<p class="nota">Só registro de controle. O sistema não movimenta dinheiro.</p></div>' +
       '<div class="acoes"><button class="btn sec" data-act="fechar">Fechar</button><button class="btn sec" data-act="venda-editar" data-id="' + esc(v.id) + '">Editar</button><button class="btn perigo" data-act="venda-apagar" data-id="' + esc(v.id) + '">Apagar</button></div>');
   }
-  function opcoesPessoas(sel, vazio) {
-    return (vazio ? '<option value="">' + esc(vazio) + '</option>' : '') + db.ajustes.corretores.map((n) => '<option' + (n === sel ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+  // Corretores vinculados a uma imobiliaria (ativos, mais o atual da venda se estiver inativo).
+  function corsDaImob(imobId, incluir) {
+    return E.corretoresDaImob(db, imobId).filter((c) => c.ativo || (incluir && (c.id === incluir || c.nome === incluir)));
+  }
+  function optsCor(imobId, selId) {
+    const cs = corsDaImob(imobId, selId);
+    return cs.length ? cs.map((c) => '<option value="' + esc(c.id) + '"' + (c.id === selId ? ' selected' : '') + '>' + esc(c.nome) + '</option>').join('') : '<option value="">Nenhum corretor vinculado</option>';
+  }
+  function optsCap(imobId, sel) {
+    return '<option value="">Ninguém</option>' + corsDaImob(imobId, sel).map((c) => '<option' + (c.nome === sel ? ' selected' : '') + '>' + esc(c.nome) + '</option>').join('');
+  }
+  function optsEmpImob(imobId, sel) {
+    return '<option value="">Outro (não listado)</option>' + db.empreendimentos.filter((x) => x.imobId === imobId).map((x) => '<option value="' + esc(x.id) + '"' + (x.id === sel ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('');
+  }
+  function textoFonte(imobId, corId) {
+    const pd = E.padraoVenda(db, imobId, corId), c = E.corPorId(db, corId);
+    return pd.fonte === 'vinculo' ? 'Sugerido pelo vínculo de ' + (c ? c.apelido || c.nome : 'corretor') + ' (' + pctStr(pd.rateio.corretor) + ' para o corretor). Pode mudar.' : 'Sugerido pelo padrão de ' + nomeImob(imobId) + '. Pode mudar.';
+  }
+  function aplicarPadraoVenda() {
+    const imobId = $('#v-imob').value, corId = $('#v-cor').value, pd = E.padraoVenda(db, imobId, corId);
+    $('#v-pct').value = numStr(pd.pct);
+    $('#v-rc').value = numStr(pd.rateio.corretor); $('#v-rp').value = numStr(pd.rateio.captador); $('#v-ri').value = numStr(pd.rateio.imobiliaria); $('#v-rx').value = '0';
+    $('#v-fonte').textContent = textoFonte(imobId, corId);
+    atualizarSoma();
   }
   function sheetVenda(id) {
-    const a = db.ajustes, e0 = id ? db.vendas.find((x) => x.id === id) : null;
-    const v = e0 || { cliente: '', empId: db.empreendimentos[0] ? db.empreendimentos[0].id : '', empNome: '', unidade: '', valor: '', pct: a.comissaoPadrao, corretor: ehImob() ? (a.corretores[0] || '') : ui.corretor, captador: '', parceiro: '', rateio: Object.assign({ parceiro: 0 }, a.rateioPadrao), data: hoje() };
+    const e0 = id ? db.vendas.find((x) => x.id === id) : null;
+    const imobs = imobsVisiveis();
+    if (!imobs.length) { toast('Este corretor não está vinculado a nenhuma imobiliária.'); return; }
+    const imobId = e0 ? e0.imobId : imobs[0].id;
+    const corId = e0 ? (e0.corretorId || ((db.corretores.find((c) => c.nome === e0.corretor) || {}).id || '')) : (ehImob() ? ((corsDaImob(imobId)[0] || {}).id || '') : corAtual().id);
+    const pd = E.padraoVenda(db, imobId, corId);
+    const empsI = db.empreendimentos.filter((x) => x.imobId === imobId);
+    const v = e0 || { cliente: '', empId: empsI[0] ? empsI[0].id : '', empNome: '', unidade: '', valor: '', pct: pd.pct, captador: '', parceiro: '', rateio: pd.rateio, data: hoje() };
     const em = emp(v.empId);
-    abrirSheet('<h2>' + (e0 ? 'Editar venda' : 'Registrar venda') + '</h2><div id="v-erro"></div>' +
+    const lista = imobs.concat(imobs.some((i) => i.id === imobId) ? [] : [E.imobPorId(db, imobId)].filter(Boolean));
+    const imobSel = lista.length > 1
+      ? '<label>Imobiliária</label><select id="v-imob">' + lista.map((i) => '<option value="' + esc(i.id) + '"' + (i.id === imobId ? ' selected' : '') + '>' + esc(i.nome) + '</option>').join('') + '</select>'
+      : '<input type="hidden" id="v-imob" value="' + esc(imobId) + '"><div class="linha"><span>Imobiliária</span><span class="v">' + esc(nomeImob(imobId)) + '</span></div>';
+    const corSel = ehImob()
+      ? '<label>Corretor</label><select id="v-cor">' + optsCor(imobId, corId) + '</select>'
+      : '<input type="hidden" id="v-cor" value="' + esc(corId) + '"><label>Corretor</label><input value="' + esc(nomeCor()) + '" disabled>';
+    abrirSheet('<h2>' + (e0 ? 'Editar venda' : 'Registrar venda') + '</h2><div id="v-erro"></div>' + imobSel +
       '<label>Cliente (apelido, sem CPF nem telefone)</label><input id="v-cli" maxlength="40" value="' + esc(v.cliente) + '" placeholder="Ex.: Casal Silva">' +
-      '<label>Empreendimento</label><select id="v-emp"><option value="">Outro (não listado)</option>' + db.empreendimentos.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === v.empId ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select>' +
+      '<label>Empreendimento</label><select id="v-emp">' + optsEmpImob(imobId, v.empId) + '</select>' +
       '<div id="v-outro" ' + (em ? 'hidden' : '') + '><label>Nome do empreendimento</label><input id="v-empnome" maxlength="80" value="' + esc(v.empNome) + '"></div>' +
       '<label>Unidade da tabela (preenche valor e descrição)</label><select id="v-un">' + (em ? '<option value="">Escolher...</option>' + optsUnidades(em, '') : '<option value="">Sem tabela</option>') + '</select>' +
       '<label>Descrição da unidade</label><input id="v-undesc" maxlength="80" value="' + esc(v.unidade) + '">' +
       '<div class="grade2"><div><label>Valor da venda (R$)</label><input id="v-valor" inputmode="decimal" value="' + esc(numStr(v.valor)) + '"></div><div><label>Comissão (%)</label><input id="v-pct" inputmode="decimal" value="' + esc(numStr(v.pct)) + '"></div></div>' +
-      '<div class="grade2"><div><label>Corretor</label><select id="v-cor">' + opcoesPessoas(v.corretor) + '</select></div><div><label>Captador (opcional)</label><select id="v-cap">' + opcoesPessoas(v.captador, 'Ninguém') + '</select></div></div>' +
-      '<label>Outro corretor / parceiro (opcional, quando a venda é dividida com alguém de fora)</label><input id="v-par" maxlength="60" list="v-par-l" value="' + esc(v.parceiro || '') + '" placeholder="Ex.: Paulo Mendes"><datalist id="v-par-l">' + pessoasMinha().map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
+      '<div class="grade2"><div>' + corSel + '</div><div><label>Captador (opcional)</label><select id="v-cap">' + optsCap(imobId, v.captador) + '</select></div></div>' +
+      '<label>Outro corretor / parceiro (opcional, quando a venda é dividida com alguém de fora)</label><input id="v-par" maxlength="60" value="' + esc(v.parceiro || '') + '" placeholder="Ex.: Paulo Mendes">' +
       '<label>Data da venda</label><input id="v-data" type="date" value="' + esc(v.data) + '">' +
-      '<h3 style="margin-top:14px">Rateio da comissão (%)</h3><div class="grade3"><div><label>Corretor</label><input id="v-rc" inputmode="decimal" value="' + esc(numStr(v.rateio.corretor)) + '"></div><div><label>Captador</label><input id="v-rp" inputmode="decimal" value="' + esc(numStr(v.rateio.captador)) + '"></div><div><label>Imobiliária</label><input id="v-ri" inputmode="decimal" value="' + esc(numStr(v.rateio.imobiliaria)) + '"></div></div>' +
+      '<h3 style="margin-top:14px">Rateio da comissão (%)</h3><p class="nota" id="v-fonte">' + (e0 ? 'Valores desta venda. Trocar a imobiliária ou o corretor aplica o padrão de novo.' : esc(textoFonte(imobId, corId))) + '</p>' +
+      '<div class="grade3"><div><label>Corretor</label><input id="v-rc" inputmode="decimal" value="' + esc(numStr(v.rateio.corretor)) + '"></div><div><label>Captador</label><input id="v-rp" inputmode="decimal" value="' + esc(numStr(v.rateio.captador)) + '"></div><div><label>Imobiliária</label><input id="v-ri" inputmode="decimal" value="' + esc(numStr(v.rateio.imobiliaria)) + '"></div></div>' +
       '<div class="grade2"><div><label>Parceiro</label><input id="v-rx" inputmode="decimal" value="' + esc(numStr(v.rateio.parceiro || 0)) + '"></div><div></div></div>' +
       '<p class="nota" id="v-soma"></p><p class="nota">Sem captador, a parte do captador fica com a imobiliária. A parte do parceiro só vale se houver um parceiro informado.</p>' +
       '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn" data-act="venda-salvar" data-id="' + esc(id || '') + '">Salvar</button></div>');
@@ -354,13 +404,15 @@
   }
   function salvarVenda(id) {
     const erro = (m) => { $('#v-erro').innerHTML = '<div class="alerta erro">' + esc(m) + '</div>'; $('.sheet').scrollTop = 0; };
-    const empId = $('#v-emp').value, e = emp(empId);
-    const v = { id: id || uid(), cliente: $('#v-cli').value.trim(), empId, empNome: e ? e.nome : $('#v-empnome').value.trim(), unidade: $('#v-undesc').value.trim(), valor: C.parseBRL($('#v-valor').value), pct: C.parseBRL($('#v-pct').value), corretor: $('#v-cor').value, captador: $('#v-cap').value, data: $('#v-data').value, parceiro: $('#v-par').value.trim(), rateio: { corretor: C.parseBRL($('#v-rc').value), captador: C.parseBRL($('#v-rp').value), imobiliaria: C.parseBRL($('#v-ri').value), parceiro: C.parseBRL($('#v-rx').value) }, parcelas: [] };
+    const empId = $('#v-emp').value, e = emp(empId), imobId = $('#v-imob').value, cor = E.corPorId(db, $('#v-cor').value);
+    const v = { id: id || uid(), imobId, corretorId: cor ? cor.id : '', cliente: $('#v-cli').value.trim(), empId, empNome: e ? e.nome : $('#v-empnome').value.trim(), unidade: $('#v-undesc').value.trim(), valor: C.parseBRL($('#v-valor').value), pct: C.parseBRL($('#v-pct').value), corretor: cor ? cor.nome : '', captador: $('#v-cap').value, data: $('#v-data').value, parceiro: $('#v-par').value.trim(), rateio: { corretor: C.parseBRL($('#v-rc').value), captador: C.parseBRL($('#v-rp').value), imobiliaria: C.parseBRL($('#v-ri').value), parceiro: C.parseBRL($('#v-rx').value) }, parcelas: [] };
     if (!v.cliente) return erro('Informe o apelido do cliente.');
     if (!v.empNome) return erro('Informe o empreendimento.');
     if (!(v.valor > 0)) return erro('Informe o valor da venda.');
     if (!(v.pct > 0 && v.pct <= 100)) return erro('A comissão deve estar entre 0 e 100%.');
-    if (!v.corretor) return erro('Escolha o corretor (cadastre em Ajustes).');
+    if (!E.imobPorId(db, imobId)) return erro('Escolha a imobiliária.');
+    if (!v.corretor) return erro('Escolha o corretor (vincule corretores à imobiliária em Equipe).');
+    if (v.captador && v.captador === v.corretor) return erro('O captador não pode ser o mesmo corretor da venda.');
     if (!v.data) return erro('Informe a data da venda.');
     if (v.rateio.parceiro > 0 && !v.parceiro) return erro('Informe o nome do parceiro ou deixe a parte dele em 0%.');
     if (v.parceiro && !(v.rateio.parceiro > 0)) return erro('Informe a % do parceiro (ou apague o nome dele).');
@@ -373,9 +425,10 @@
   // ---------- lembretes ----------
   function contatosVisiveis() {
     const cs = db.contatos || [];
-    return ehImob() ? cs : cs.filter((c) => !c.corretor || c.corretor === ui.corretor);
+    if (ehImob()) { const id = imobAtual().id, nomes = E.corretoresDaImob(db, id).map((c) => c.nome); return cs.filter((c) => c.imobId === id || (!c.imobId && (!c.corretor || nomes.includes(c.corretor)))); }
+    return cs.filter((c) => c.corretor === nomeCor() || (!c.corretor && (!c.imobId || idsVisiveis().includes(c.imobId))));
   }
-  function atrasadasVisiveis() { return R.parcelasAtrasadas(db.vendas, ehImob() ? '' : ui.corretor, hoje()); }
+  function atrasadasVisiveis() { return R.parcelasAtrasadas(vendasVisiveis(), ehImob() ? '' : nomeCor(), hoje()); }
   function contarLembretes() {
     const k = R.classificar(contatosVisiveis(), hoje());
     return k.hoje.length + k.atrasados.length + atrasadasVisiveis().length;
@@ -415,7 +468,7 @@
     abrirSheet('<h2>' + (c0 ? 'Editar contato' : 'Novo contato') + '</h2><div id="c-erro"></div>' +
       '<label>Apelido do cliente</label><input id="c-ap" maxlength="40" value="' + esc(c.apelido) + '" placeholder="Ex.: Bruna">' +
       '<label>WhatsApp com DDD (opcional, fica salvo só neste aparelho)</label><input id="c-wa" inputmode="tel" autocomplete="off" maxlength="20" value="' + esc(fmtWhats(c.whats) || c.whats) + '" placeholder="Ex.: 71 99999-9999">' +
-      '<label>Empreendimento</label><input id="c-emp" maxlength="80" list="c-emp-l" value="' + esc(c.empNome) + '"><datalist id="c-emp-l">' + db.empreendimentos.map((e) => '<option value="' + esc(e.nome) + '">').join('') + '</datalist>' +
+      '<label>Empreendimento</label><input id="c-emp" maxlength="80" list="c-emp-l" value="' + esc(c.empNome) + '"><datalist id="c-emp-l">' + empsVisiveis().map((e) => '<option value="' + esc(e.nome) + '">').join('') + '</datalist>' +
       '<div class="grade2"><div><label>Etapa</label><select id="c-et">' + optsEtapas(c.etapa) + '</select></div><div><label>Próximo contato</label><input id="c-px" type="date" value="' + esc(c.proximo) + '"></div></div>' +
       '<label>Observação (sem CPF nem dado sensível)</label><textarea id="c-obs" maxlength="200">' + esc(c.obs) + '</textarea>' +
       (c0 && c0.historico.length ? '<h3 style="margin-top:12px">Histórico</h3>' + c0.historico.slice().reverse().slice(0, 8).map((x) => '<div class="linha"><span class="mini">' + esc(fmtData(x.data)) + '</span><span class="mini">' + (x.acao === 'encerrado' ? 'Encerrado' : 'Contato') + ' · ' + esc(R.ETAPAS[x.etapa]) + '</span></div>').join('') : '') +
@@ -430,7 +483,7 @@
     if (px && !R.dataOk(px)) return erro('Data do próximo contato inválida.');
     db.contatos = db.contatos || [];
     const i = db.contatos.findIndex((x) => x.id === id), antigo = i >= 0 ? db.contatos[i] : null;
-    const c = { id: antigo ? antigo.id : uid(), apelido: ap.slice(0, 40), whats: wa, empNome: $('#c-emp').value.trim(), etapa: R.ETAPAS[$('#c-et').value] ? $('#c-et').value : 'novo', obs: $('#c-obs').value.trim(), proximo: px, ativo: antigo ? antigo.ativo : true, corretor: antigo ? antigo.corretor : (ehImob() ? '' : ui.corretor), historico: antigo ? antigo.historico : [] };
+    const c = { id: antigo ? antigo.id : uid(), apelido: ap.slice(0, 40), whats: wa, empNome: $('#c-emp').value.trim(), etapa: R.ETAPAS[$('#c-et').value] ? $('#c-et').value : 'novo', obs: $('#c-obs').value.trim(), proximo: px, ativo: antigo ? antigo.ativo : true, corretor: antigo ? antigo.corretor : (ehImob() ? '' : nomeCor()), imobId: antigo ? (antigo.imobId || '') : (ehImob() ? imobAtual().id : (imobsVisiveis().length === 1 ? imobsVisiveis()[0].id : '')), historico: antigo ? antigo.historico : [] };
     if (i >= 0) db.contatos[i] = c; else db.contatos.push(c);
     salvar(); fecharSheet(); render(); toast(antigo ? 'Contato salvo.' : 'Lembrete criado.');
   }
@@ -466,29 +519,170 @@
   }
 
   // ---------- minha comissao ----------
+  function cardVendaMinha(x) {
+    const v = x.venda;
+    return '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h2>' + esc(v.cliente || 'Cliente') + '</h2><span class="v" style="font-weight:650;color:var(--navy)">' + brl(x.minha) + '</span></div>' +
+      '<div class="sub">' + esc(v.empNome) + ' · venda em ' + esc(fmtData(v.data)) + ' · comissão total ' + brl(x.total) + '</div>' +
+      '<div style="margin-top:8px">' + barrasPartes(x, x.papeis) + '</div>' +
+      '<h3 style="margin:10px 0 2px">Parcelas (a sua parte)</h3>' +
+      (x.parcelas.length ? x.parcelas.map((p) => linhaParcela(v, p, { minha: p.minha, remover: false })).join('') : '<p class="mini">Nenhuma parcela cadastrada.</p>') +
+      (x.semParcela > 0 ? '<p class="nota">' + brl(x.semParcela) + ' da comissão total ainda sem parcela cadastrada.</p>' : '') +
+      '<div class="acoes"><button class="btn sec peq" data-act="venda-ver" data-id="' + esc(v.id) + '">Ver venda e parcelas</button></div></div>';
+  }
+  const ST_ITEM = { recebida: ['Recebida', 'verde'], atrasada: ['Atrasada', 'aviso'], prevista: ['Prevista', 'cinza'] };
+  function viewLinhaTempo(grupos) {
+    const meses = E.linhaDoTempo(grupos); if (!meses.length) return '';
+    const varias = grupos.length > 1;
+    return '<div class="card"><h2>Mês a mês</h2><p class="sub">Quando cada parcela da sua parte entra (recebida no mês em que entrou; as outras no mês previsto).</p>' +
+      meses.map((m) => '<div class="mes"><div class="mes-l"><b>' + esc(E.rotuloMes(m.mes)) + '</b><span class="v">' + brl(m.total) + '</span></div>' +
+        '<div class="mini">' + [m.recebido ? 'recebido ' + brl(m.recebido) : '', m.previsto ? 'previsto ' + brl(m.previsto) : '', m.atrasado ? 'atrasado ' + brl(m.atrasado) : ''].filter(Boolean).join(' · ') + '</div>' +
+        m.itens.map((i) => '<div class="item"><span>' + esc(fmtData(i.data).slice(0, 5)) + ' · ' + esc(i.cliente || 'Cliente') + (varias ? ' · ' + esc(i.imobNome) : '') + ' <span class="chip ' + ST_ITEM[i.status][1] + '">' + ST_ITEM[i.status][0] + '</span></span><span class="v">' + brl(i.valor) + '</span></div>').join('') + '</div>').join('') + '</div>';
+  }
   function viewMinha() {
-    const nomes = pessoasMinha(), quem = quemMinha();
-    let h = '<div class="cab"><h1>Minha comissão</h1></div>';
-    if (ehImob()) h += '<div class="card"><label for="minha-quem" style="margin-top:0">Ver a comissão de</label><select id="minha-quem">' + nomes.map((n) => '<option' + (n === quem ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select></div>';
-    if (!quem) return h + '<div class="vazio">Cadastre um corretor em Ajustes.</div>';
-    const m = R.minhaComissao(db.vendas, quem, hoje()), r = m.resumo;
+    let quem, res, h;
+    if (ehImob()) {
+      const nomes = pessoasMinha(); quem = ui.minha;
+      h = '<div class="cab"><h1>Comissão do corretor</h1></div><div class="card"><label for="minha-quem" style="margin-top:0">Ver a comissão de</label><select id="minha-quem">' + nomes.map((n) => '<option' + (n === quem ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select><p class="nota">Só as vendas de ' + esc(imobAtual().nome) + '. <a href="#/equipe">Voltar para Equipe</a></p></div>';
+      if (!quem) return h + '<div class="vazio">Vincule corretores em Equipe.</div>';
+      res = E.resumoPorNome(db, quem, hoje(), imobAtual().id);
+    } else {
+      const c = corAtual(); quem = c.nome;
+      res = E.resumoCorretor(db, c.id, hoje());
+      h = '<div class="cab"><h1>Minha comissão</h1></div>';
+      const vs = c.vinculos.map((v) => ({ v, im: E.imobPorId(db, v.imobId) })).filter((x) => x.im);
+      h += '<div class="card"><h2>Onde você trabalha</h2>' + (vs.length ? vs.map((x) => {
+        const pd = E.padraoVenda(db, x.im.id, c.id);
+        return '<div class="linha"><span><b>' + esc(x.im.nome) + '</b><div class="mini">' + esc(x.im.cidade || '') + (x.v.desde ? (x.im.cidade ? ' · ' : '') + 'desde ' + esc(fmtData(x.v.desde)) : '') + (x.im.financeiro ? '<br>Financeiro: ' + esc(x.im.financeiro) : '') + '</div></span>' +
+          '<span class="v">' + pctStr(pd.rateio.corretor) + '<div class="mini">da comissão de ' + pctStr(pd.pct) + (pd.fonte === 'vinculo' ? ' (combinado seu)' : ' (padrão)') + '</div></span></div>';
+      }).join('') : '<p class="sub">Você ainda não está vinculado a nenhuma imobiliária.</p>') + '</div>';
+    }
+    const t = res.total;
     h += '<p class="sub">A parte de ' + esc(quem) + ' em cada venda, já descontado o que vai para a imobiliária, captador e parceiro. Só registro: o sistema não movimenta dinheiro.</p>';
-    h += '<div class="num num4"><div class="card"><div class="rot">A receber</div><div class="val">' + brl(r.aReceber) + '</div></div>' +
-      '<div class="card"><div class="rot">Recebido no mês</div><div class="val">' + brl(r.recebidoMes) + '</div></div>' +
-      '<div class="card"><div class="rot">Próxima parcela</div><div class="val">' + (r.proxima ? brl(r.proxima.valor) : '—') + '</div>' + (r.proxima ? '<div class="mini">' + esc(fmtData(r.proxima.data)) + ' · ' + esc(r.proxima.cliente) + '</div>' : '') + '</div>' +
-      '<div class="card"><div class="rot">Atrasado</div><div class="val"' + (r.atrasado > 0 ? ' style="color:var(--warn-ink)"' : '') + '>' + brl(r.atrasado) + '</div>' + (r.qtdAtrasadas ? '<div class="mini">' + r.qtdAtrasadas + ' parcela(s)</div>' : '') + '</div></div>';
-    if (!m.vendas.length) return h + '<div class="vazio">Nenhuma venda com ' + esc(quem) + '.</div>';
-    h += m.vendas.map((x) => {
-      const v = x.venda;
-      return '<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h2>' + esc(v.cliente || 'Cliente') + '</h2><span class="v" style="font-weight:650;color:var(--navy)">' + brl(x.minha) + '</span></div>' +
-        '<div class="sub">' + esc(v.empNome) + ' · venda em ' + esc(fmtData(v.data)) + ' · comissão total ' + brl(x.total) + '</div>' +
-        '<div style="margin-top:8px">' + barrasPartes(x, x.papeis) + '</div>' +
-        '<h3 style="margin:10px 0 2px">Parcelas (a sua parte)</h3>' +
-        (x.parcelas.length ? x.parcelas.map((p) => linhaParcela(v, p, { minha: p.minha, remover: false })).join('') : '<p class="mini">Nenhuma parcela cadastrada.</p>') +
-        (x.semParcela > 0 ? '<p class="nota">' + brl(x.semParcela) + ' da comissão total ainda sem parcela cadastrada.</p>' : '') +
-        '<div class="acoes"><button class="btn sec peq" data-act="venda-ver" data-id="' + esc(v.id) + '">Ver venda e parcelas</button></div></div>';
-    }).join('');
+    h += '<div class="num num4"><div class="card"><div class="rot">A receber (total)</div><div class="val">' + brl(t.aReceber) + '</div></div>' +
+      '<div class="card"><div class="rot">Recebido no mês</div><div class="val">' + brl(t.recebidoMes) + '</div></div>' +
+      '<div class="card"><div class="rot">Próxima parcela</div><div class="val">' + (t.proxima ? brl(t.proxima.valor) : '—') + '</div>' + (t.proxima ? '<div class="mini">' + esc(fmtData(t.proxima.data)) + ' · ' + esc(t.proxima.cliente) + (ehImob() ? '' : '<br>' + esc(t.proxima.imobNome)) + '</div>' : '') + '</div>' +
+      '<div class="card"><div class="rot">Atrasado</div><div class="val"' + (t.atrasado > 0 ? ' style="color:var(--warn-ink)"' : '') + '>' + brl(t.atrasado) + '</div>' + (t.qtdAtrasadas ? '<div class="mini">' + t.qtdAtrasadas + ' parcela(s)</div>' : '') + '</div></div>';
+    if (!res.grupos.length) return h + '<div class="vazio">Nenhuma venda com ' + esc(quem) + '.</div>';
+    if (!ehImob()) {
+      h += '<div class="card"><h2>Por imobiliária</h2>' + t.porImob.map((x) => '<div class="linha"><span><b>' + esc(x.imobNome) + '</b><div class="mini">' + (x.proxima ? 'próxima ' + esc(fmtData(x.proxima.data)) + ': ' + brl(x.proxima.valor) : 'sem parcela prevista') + (x.atrasado > 0 ? ' · <span style="color:var(--warn-ink)">atrasado ' + brl(x.atrasado) + '</span>' : '') + '</div></span><span class="v">' + brl(x.aReceber) + '<div class="mini">a receber</div></span></div>').join('') + '</div>';
+    }
+    h += viewLinhaTempo(res.grupos);
+    h += res.grupos.map((g) => '<h2 class="grupo">' + esc(g.imobNome) + '<span class="mini">' + g.vendas.length + ' venda(s) · a receber ' + brl(g.resumo.aReceber) + '</span></h2>' + g.vendas.map(cardVendaMinha).join('')).join('');
     return h;
+  }
+
+  // ---------- equipe (imobiliarias e corretores) ----------
+  function parteTexto(cor, imobId) {
+    const v = E.vinculo(cor, imobId), pd = E.padraoVenda(db, imobId, cor.id);
+    return pctStr(pd.rateio.corretor) + (v && v.pct != null ? ' (combinado)' : ' (padrão)');
+  }
+  function viewEquipe() {
+    const im = imobAtual(), cs = E.corretoresDaImob(db, im.id), rt = im.rateioPadrao;
+    let h = '<div class="cab"><h1>Equipe</h1></div>';
+    h += '<div class="card"><h2>' + esc(im.nome) + '</h2><div class="sub">' + esc(im.cidade || 'Cidade não informada') + (im.financeiro ? ' · Financeiro: ' + esc(im.financeiro) : '') + '</div>' +
+      '<div class="linha"><span>Comissão padrão</span><span class="v">' + pctStr(im.comissaoPadrao) + '</span></div>' +
+      '<div class="linha"><span>Rateio padrão</span><span class="v">corretor ' + pctStr(rt.corretor) + ' · captador ' + pctStr(rt.captador) + ' · imobiliária ' + pctStr(rt.imobiliaria) + '</span></div>' +
+      '<div class="acoes"><button class="btn sec peq" data-act="imob-editar" data-id="' + esc(im.id) + '">Editar imobiliária</button></div></div>';
+    h += '<div class="card"><h2>Corretores vinculados (' + cs.length + ')</h2><p class="sub">Cada corretor vê só a parte dele, separada por imobiliária, com as datas de cada parcela.</p>' +
+      (cs.length ? cs.map((c) => {
+        const v = E.vinculo(c, im.id), outras = E.imobsDoCorretor(db, c.id).filter((x) => x.id !== im.id).map((x) => x.nome);
+        return '<div class="pessoa"><div class="linha"><span><b>' + esc(c.nome) + '</b>' + (c.ativo ? '' : ' <span class="chip cinza">Inativo</span>') +
+          '<div class="mini">' + [c.whats ? fmtWhats(c.whats) : 'sem WhatsApp', v && v.desde ? 'desde ' + fmtData(v.desde) : '', outras.length ? 'também em ' + outras.join(', ') : ''].filter(Boolean).map(esc).join(' · ') + '</div></span>' +
+          '<span class="v">' + esc(parteTexto(c, im.id)) + '<div class="mini">parte do corretor</div></span></div>' +
+          '<div class="parc-acoes"><button class="btn sec peq" data-act="cor-comissao" data-nome="' + esc(c.nome) + '">Ver comissão</button><button class="linkbtn mini" data-act="cor-editar" data-id="' + esc(c.id) + '">editar</button><button class="linkbtn mini" data-act="cor-desv" data-id="' + esc(c.id) + '">desvincular</button></div></div>';
+      }).join('') : '<p class="sub">Nenhum corretor vinculado ainda.</p>') +
+      '<div class="acoes"><button class="btn" data-act="vinc-abrir">Vincular corretor</button></div></div>';
+    const todos = db.corretores;
+    h += '<div class="card"><h2>Todos os corretores (' + todos.length + ')</h2><p class="sub">Um corretor pode trabalhar com mais de uma imobiliária.</p>' +
+      todos.map((c) => '<div class="linha"><span>' + esc(c.nome) + (c.ativo ? '' : ' <span class="chip cinza">Inativo</span>') + '<div class="mini">' + esc(E.imobsDoCorretor(db, c.id).map((x) => x.nome).join(', ') || 'sem imobiliária') + '</div></span><button class="linkbtn" data-act="cor-editar" data-id="' + esc(c.id) + '">editar</button></div>').join('') +
+      '<div class="acoes"><button class="btn sec" data-act="cor-novo">+ Novo corretor</button></div></div>';
+    h += '<div class="card"><h2>Imobiliárias (' + db.imobiliarias.length + ')</h2>' +
+      db.imobiliarias.map((i) => '<div class="linha"><span><b>' + esc(i.nome) + '</b>' + (i.id === im.id ? ' <span class="chip">Você está aqui</span>' : '') + '<div class="mini">' + esc(i.cidade || '') + (i.cidade ? ' · ' : '') + E.corretoresDaImob(db, i.id).length + ' corretor(es) · ' + E.vendasDaImob(db.vendas, i.id).length + ' venda(s)</div></span><span>' +
+        (i.id === im.id ? '' : '<button class="linkbtn" data-act="perfil-ir" data-p="imob:' + esc(i.id) + '">entrar</button> ') + '<button class="linkbtn" data-act="imob-editar" data-id="' + esc(i.id) + '">editar</button></span></div>').join('') +
+      '<div class="acoes"><button class="btn sec" data-act="imob-nova">+ Nova imobiliária</button></div></div>';
+    return h;
+  }
+  function sheetImob(id) {
+    const i = id ? E.imobPorId(db, id) : E.normalizarImob({ nome: '', cidade: '' }, uid), rt = i.rateioPadrao;
+    abrirSheet('<h2>' + (id ? 'Editar imobiliária' : 'Nova imobiliária') + '</h2><div id="i-erro"></div>' +
+      '<label>Nome</label><input id="i-nome" maxlength="60" value="' + esc(i.nome) + '" placeholder="Ex.: Imobiliária Boa Vista">' +
+      '<label>Cidade</label><input id="i-cid" maxlength="60" value="' + esc(i.cidade) + '" placeholder="Ex.: Salvador">' +
+      '<label>Financeiro (opcional: quem paga a comissão, contato)</label><input id="i-fin" maxlength="80" value="' + esc(i.financeiro) + '" placeholder="Ex.: Paula, (71) 3333-0000">' +
+      '<div class="grade2"><div><label>Comissão padrão (%)</label><input id="i-com" inputmode="decimal" value="' + esc(numStr(i.comissaoPadrao)) + '"></div><div></div></div>' +
+      '<h3 style="margin-top:12px">Rateio padrão (%)</h3><div class="grade3"><div><label>Corretor</label><input id="i-rc" inputmode="decimal" value="' + esc(numStr(rt.corretor)) + '"></div><div><label>Captador</label><input id="i-rp" inputmode="decimal" value="' + esc(numStr(rt.captador)) + '"></div><div><label>Imobiliária</label><input id="i-ri" inputmode="decimal" value="' + esc(numStr(rt.imobiliaria)) + '"></div></div>' +
+      '<p class="nota">Vale para vendas novas. Um corretor pode ter uma parte própria combinada no vínculo dele.</p>' +
+      '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn" data-act="imob-salvar" data-id="' + esc(id || '') + '">Salvar</button></div>' +
+      (id ? '<div class="acoes"><button class="btn perigo" data-act="imob-apagar" data-id="' + esc(id) + '">Apagar imobiliária</button></div>' : ''));
+  }
+  function salvarImob(id) {
+    const erro = (m) => { $('#i-erro').innerHTML = '<div class="alerta erro">' + esc(m) + '</div>'; };
+    const nome = $('#i-nome').value.trim(), com = C.parseBRL($('#i-com').value);
+    const rateio = { corretor: C.parseBRL($('#i-rc').value), captador: C.parseBRL($('#i-rp').value), imobiliaria: C.parseBRL($('#i-ri').value) };
+    if (!nome) return erro('Digite o nome da imobiliária.');
+    if (db.imobiliarias.some((x) => x.id !== id && x.nome.toLowerCase() === nome.toLowerCase())) return erro('Já existe uma imobiliária com esse nome.');
+    if (!(com > 0 && com <= 100)) return erro('A comissão padrão deve ficar entre 0 e 100%.');
+    try { C.ratear(1, rateio); } catch (e) { return erro('O rateio padrão precisa somar 100%.'); }
+    const dados = E.normalizarImob({ id: id || uid(), nome, cidade: $('#i-cid').value.trim(), financeiro: $('#i-fin').value.trim(), comissaoPadrao: com, rateioPadrao: rateio }, uid);
+    if (id) db.imobiliarias = db.imobiliarias.map((x) => (x.id === id ? dados : x)); else db.imobiliarias.push(dados);
+    salvar(); fecharSheet(); render(); toast(id ? 'Imobiliária salva.' : 'Imobiliária cadastrada. Toque em "entrar" para ver como ela.');
+  }
+  function apagarImobFluxo(id) {
+    const i = E.imobPorId(db, id), chk = E.podeApagarImob(db, id); if (!i) return;
+    if (chk.ultima) { toast('Mantenha ao menos uma imobiliária.'); return; }
+    const fim = (novo) => { db = novo; ajustarUi(); salvar(); salvarUi(); fecharSheet(); if (location.hash === '#/equipe' && !ehImob()) location.hash = '#/minha'; render(); toast('Imobiliária apagada.'); };
+    if (chk.vendas > 0) {
+      const outras = db.imobiliarias.filter((x) => x.id !== id);
+      abrirSheet('<h2>Mover as vendas antes</h2><p class="sub">' + esc(i.nome) + ' tem ' + chk.vendas + ' venda(s)' + (chk.empreendimentos ? ' e ' + chk.empreendimentos + ' empreendimento(s)' : '') + '. Para não perder a comissão de ninguém, elas vão para outra imobiliária.</p>' +
+        '<label>Mover para</label><select id="mv-para">' + outras.map((x) => '<option value="' + esc(x.id) + '">' + esc(x.nome) + '</option>').join('') + '</select>' +
+        '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn perigo" data-act="imob-mover" data-id="' + esc(id) + '">Mover e apagar</button></div>', true);
+      return;
+    }
+    confirmar('Apagar imobiliária?', 'Apagar "' + i.nome + '"' + (chk.empreendimentos ? ', com ' + chk.empreendimentos + ' empreendimento(s) da tabela dela' : '') + '. Os corretores continuam cadastrados, só perdem o vínculo com ela. Não dá para desfazer.', 'Apagar', () => fim(E.apagarImob(db, id)));
+  }
+  function sheetVincular() {
+    const im = imobAtual(), fora = db.corretores.filter((c) => c.ativo && !E.vinculo(c, im.id));
+    abrirSheet('<h2>Vincular corretor</h2><p class="sub">A ' + esc(im.nome) + '.</p><div id="vc-erro"></div>' +
+      (fora.length ? '<label>Corretor já cadastrado</label><select id="vc-cor">' + fora.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.nome) + ' (' + esc(E.imobsDoCorretor(db, c.id).map((x) => x.nome).join(', ') || 'sem imobiliária') + ')</option>').join('') + '</select>' +
+        '<div class="grade2"><div><label>Desde</label><input id="vc-desde" type="date" value="' + hoje() + '"></div><div><label>Parte do corretor (%, opcional)</label><input id="vc-pct" inputmode="decimal" placeholder="padrão ' + esc(numStr(im.rateioPadrao.corretor)) + '"></div></div>' +
+        '<div class="acoes"><button class="btn" data-act="vinc-salvar">Vincular</button></div>' : '<p class="sub">Todos os corretores ativos já estão vinculados aqui.</p>') +
+      '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn sec" data-act="cor-novo" data-imob="' + esc(im.id) + '">Cadastrar corretor novo</button></div>');
+  }
+  function pctOpc(txt) { const t = String(txt || '').trim(); if (!t) return { ok: true, v: null }; const n = C.parseBRL(t); return { ok: n >= 0 && n <= 100, v: n }; }
+  function sheetCorretor(id, imobPreset) {
+    const c = id ? E.corPorId(db, id) : { nome: '', apelido: '', whats: '', ativo: true, vinculos: imobPreset ? [{ imobId: imobPreset, desde: hoje(), pct: null }] : [] };
+    abrirSheet('<h2>' + (id ? 'Editar corretor' : 'Novo corretor') + '</h2><div id="k-erro"></div>' +
+      '<label>Nome completo</label><input id="k-nome" maxlength="60" value="' + esc(c.nome) + '" placeholder="Ex.: Ana Souza">' +
+      '<div class="grade2"><div><label>Apelido</label><input id="k-ap" maxlength="30" value="' + esc(c.apelido) + '" placeholder="Ex.: Ana"></div><div><label>WhatsApp</label><input id="k-wa" inputmode="tel" maxlength="20" value="' + esc(fmtWhats(c.whats)) + '" placeholder="(71) 99999-0000"></div></div>' +
+      '<label class="check"><input type="checkbox" id="k-ativo"' + (c.ativo ? ' checked' : '') + '> Ativo (desmarque para tirar das vendas novas sem apagar o histórico)</label>' +
+      '<h3 style="margin-top:14px">Imobiliárias onde trabalha</h3><p class="nota">Marque uma ou mais. A parte própria é opcional: vazia, vale o rateio padrão da imobiliária.</p>' +
+      db.imobiliarias.map((i) => {
+        const v = E.vinculo(c, i.id);
+        return '<div class="vinc"><label class="check" style="margin-top:0"><input type="checkbox" class="kv-chk" data-imob="' + esc(i.id) + '"' + (v ? ' checked' : '') + '> <b>' + esc(i.nome) + '</b>' + (i.cidade ? ' · ' + esc(i.cidade) : '') + '</label>' +
+          '<div class="grade2"><div><label>Desde</label><input type="date" class="kv-desde" data-imob="' + esc(i.id) + '" value="' + esc(v ? v.desde : hoje()) + '"></div><div><label>Parte do corretor (%)</label><input class="kv-pct" data-imob="' + esc(i.id) + '" inputmode="decimal" value="' + esc(v && v.pct != null ? numStr(v.pct) : '') + '" placeholder="padrão ' + esc(numStr(i.rateioPadrao.corretor)) + '"></div></div></div>';
+      }).join('') +
+      '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn" data-act="cor-salvar" data-id="' + esc(id || '') + '">Salvar</button></div>');
+  }
+  function salvarCorretor(id) {
+    const erro = (m) => { $('#k-erro').innerHTML = '<div class="alerta erro">' + esc(m) + '</div>'; $('#sheet .painel, #sheet > div') && $('#k-erro').scrollIntoView({ block: 'nearest' }); };
+    const nome = $('#k-nome').value.trim().replace(/\s+/g, ' ');
+    if (!nome) return erro('Digite o nome do corretor.');
+    if (db.corretores.some((x) => x.id !== id && x.nome.toLowerCase() === nome.toLowerCase())) return erro('Já existe um corretor com esse nome. Use um sobrenome para diferenciar.');
+    const wa = $('#k-wa').value.trim(), whats = R.normalizarWhats(wa);
+    if (wa && !whats) return erro('WhatsApp inválido. Use DDD e número, ex.: (71) 99999-0000.');
+    const vinculos = [];
+    for (const ch of $$('.kv-chk')) {
+      if (!ch.checked) continue;
+      const im = ch.dataset.imob, pc = pctOpc($('.kv-pct[data-imob="' + im + '"]').value);
+      if (!pc.ok) return erro('A parte do corretor em ' + nomeImob(im) + ' deve ficar entre 0 e 100%.');
+      vinculos.push({ imobId: im, desde: $('.kv-desde[data-imob="' + im + '"]').value, pct: pc.v });
+    }
+    const base = { nome, apelido: $('#k-ap').value.trim() || nome.split(' ')[0], whats, ativo: $('#k-ativo').checked, vinculos };
+    if (id) {
+      if (E.corPorId(db, id).nome !== nome) db = E.renomearCorretor(db, id, nome);
+      db.corretores = db.corretores.map((x) => (x.id === id ? E.normalizarCorretor(Object.assign({ id }, base), uid) : x));
+    } else db.corretores.push(E.normalizarCorretor(Object.assign({ id: uid() }, base), uid));
+    ajustarUi(); salvar(); salvarUi(); fecharSheet(); render();
+    toast(id ? 'Corretor salvo.' : (vinculos.length ? 'Corretor cadastrado e vinculado.' : 'Corretor cadastrado, ainda sem imobiliária.'));
   }
 
   // ---------- modelos de mensagem (em Ajustes) ----------
@@ -515,16 +709,7 @@
       '<div class="card"><h2>Juros por faixa de renda</h2><p class="sub">Valores de referência que você pode editar. Confira as taxas atuais no site da Caixa/gov.br.</p><div id="tx-lista">' + a.taxas.map(txRow).join('') + '</div><button class="btn sec peq" data-act="tx-add">+ Faixa</button></div>' +
       '<div class="card"><h2>Financiamento</h2><label style="margin-top:6px">Sistema de amortização</label><select id="a-sis"><option value="price"' + (a.sistema === 'price' ? ' selected' : '') + '>Price (parcela fixa)</option><option value="sac"' + (a.sistema === 'sac' ? ' selected' : '') + '>SAC (parcela decrescente)</option></select>' +
       '<div class="grade3"><div><label>Prazo (meses)</label><input id="a-prazo" inputmode="numeric" value="' + esc(a.prazo) + '"></div><div><label>% da avaliação</label><input id="a-fin" inputmode="decimal" value="' + esc(numStr(a.pctFin)) + '"></div><div><label>% da renda</label><input id="a-renda" inputmode="decimal" value="' + esc(numStr(a.pctRenda)) + '"></div></div></div>';
-    if (ehImob()) {
-      h += '<div class="card"><h2>Comissão padrão</h2><label style="margin-top:6px">Nome da imobiliária</label><input id="a-imob" maxlength="60" value="' + esc(a.imobiliaria) + '">' +
-        '<div class="grade2"><div><label>Comissão (%)</label><input id="a-com" inputmode="decimal" value="' + esc(numStr(a.comissaoPadrao)) + '"></div><div></div></div>' +
-        '<div class="grade3"><div><label>Corretor %</label><input id="a-rc" inputmode="decimal" value="' + esc(numStr(a.rateioPadrao.corretor)) + '"></div><div><label>Captador %</label><input id="a-rp" inputmode="decimal" value="' + esc(numStr(a.rateioPadrao.captador)) + '"></div><div><label>Imobiliária %</label><input id="a-ri" inputmode="decimal" value="' + esc(numStr(a.rateioPadrao.imobiliaria)) + '"></div></div></div>';
-    }
-    h += '<button class="btn bloco" data-act="aj-salvar">Salvar ajustes</button>';
-    if (ehImob()) {
-      h += '<div class="card" style="margin-top:12px"><h2>Corretores</h2>' + (a.corretores.map((n) => '<div class="linha"><span>' + esc(n) + '</span><button class="linkbtn" data-act="cor-del" data-nome="' + esc(n) + '">remover</button></div>').join('') || '<p class="sub">Nenhum corretor.</p>') +
-        '<div class="grade2" style="grid-template-columns:1fr auto;align-items:end"><div><label>Novo corretor</label><input id="a-novo" maxlength="60" placeholder="Nome"></div><button class="btn sec" data-act="cor-add">Adicionar</button></div></div>';
-    }
+    h += '<button class="btn bloco" data-act="aj-salvar">Salvar ajustes</button><p class="nota">Imobiliárias, comissão padrão e corretores ficam em Equipe (perfil da imobiliária).</p>';
     h += viewModelos();
     h += '<div class="card"><h2>Dados e backup</h2><p class="sub">Os dados ficam só neste navegador. Exporte um backup para guardar ou levar para outro aparelho.</p>' + (storageOk ? '' : '<div class="alerta atencao">Este navegador não deixou salvar os dados. Eles valem só enquanto a página estiver aberta.</div>') +
       '<div class="acoes"><button class="btn sec" data-act="exportar">Exportar JSON</button><label class="btn sec" style="margin:0" for="imp">Importar JSON</label><input id="imp" type="file" accept="application/json,.json" hidden></div>' +
@@ -539,16 +724,8 @@
     const prazo = parseInt($('#a-prazo').value, 10), pf = C.parseBRL($('#a-fin').value), pr = C.parseBRL($('#a-renda').value);
     if (!(prazo >= 12 && prazo <= 480)) return erro('O prazo deve ficar entre 12 e 480 meses.');
     if (!(pf > 0 && pf <= 100) || !(pr > 0 && pr <= 100)) return erro('Os percentuais devem ficar entre 0 e 100.');
-    let rateio = null, com = a.comissaoPadrao;
-    if (ehImob()) {
-      rateio = { corretor: C.parseBRL($('#a-rc').value), captador: C.parseBRL($('#a-rp').value), imobiliaria: C.parseBRL($('#a-ri').value) };
-      try { C.ratear(1, rateio); } catch (e) { return erro('O rateio padrão precisa somar 100%.'); }
-      com = C.parseBRL($('#a-com').value);
-      if (!(com > 0 && com <= 100)) return erro('A comissão padrão deve estar entre 0 e 100%.');
-    }
     taxas.sort((x, y) => x.ate - y.ate);
     Object.assign(a, { taxas, sistema: $('#a-sis').value === 'sac' ? 'sac' : 'price', prazo, pctFin: pf, pctRenda: pr });
-    if (ehImob()) Object.assign(a, { rateioPadrao: rateio, comissaoPadrao: com, imobiliaria: $('#a-imob').value.trim() });
     salvar(); render(); toast('Ajustes salvos.');
   }
   function exportar() {
@@ -607,23 +784,28 @@
     com: '<svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-8M22 19H2"/></svg>',
     lem: '<svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 0 0 4 0"/></svg>',
     minha: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>',
+    equipe: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 5.5a3 3 0 0 1 0 5M18 14c2 .6 3 2.4 3 5"/></svg>',
     aj: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'
   };
   function renderTopo() {
+    const opt = (v, t) => '<option value="' + esc(v) + '"' + (ui.perfil === v ? ' selected' : '') + '>' + esc(t) + '</option>';
     $('#topo').className = 'topo';
-    $('#topo').innerHTML = '<div class="topo-l1"><span class="marca">Plano Corretor</span><div class="perfil" role="group" aria-label="Perfil"><button data-act="perfil" data-p="imobiliaria" aria-pressed="' + ehImob() + '">Imobiliária</button><button data-act="perfil" data-p="corretor" aria-pressed="' + !ehImob() + '">Corretor</button></div></div>' +
-      (ehImob() ? '' : '<div class="quem"><span>Você é</span><select id="quem" aria-label="Corretor">' + opcoesPessoas(ui.corretor) + '</select></div>');
+    $('#topo').innerHTML = '<div class="topo-l1"><span class="marca">Plano Corretor</span><span class="demo">demonstração</span></div>' +
+      '<div class="quem"><label for="perfil">Ver como</label><select id="perfil">' +
+      '<optgroup label="Imobiliárias">' + db.imobiliarias.map((i) => opt('imob:' + i.id, 'Imobiliária: ' + i.nome)).join('') + '</optgroup>' +
+      '<optgroup label="Corretores">' + db.corretores.map((c) => opt('cor:' + c.id, 'Corretor: ' + c.nome + (c.ativo ? '' : ' (inativo)'))).join('') + '</optgroup></select></div>';
   }
   function renderNav(r) {
     const n = contarLembretes();
-    const itens = [['emp', 'Imóveis', '#/emp'], ['sim', 'Simular', '#/sim'], ['lem', 'Lembretes', '#/lem'], ['com', 'Comissões', '#/com'], ['minha', 'Minha comissão', '#/minha'], ['aj', 'Ajustes', '#/ajustes']];
-    $('#nav').innerHTML = itens.map((i) => '<a href="' + i[2] + '"' + (r.nome === i[0] || (r.nome === 'ajustes' && i[0] === 'aj') ? ' aria-current="page"' : '') + '><span class="ic">' + ICONS[i[0]] + (i[0] === 'lem' && n ? '<b class="cont" aria-label="' + n + ' para hoje ou atrasados">' + (n > 99 ? '99+' : n) + '</b>' : '') + '</span>' + i[1] + '</a>').join('');
+    const itens = [['emp', 'Imóveis', '#/emp'], ['sim', 'Simular', '#/sim'], ['lem', 'Lembretes', '#/lem'], ['com', 'Comissões', '#/com'], ehImob() ? ['equipe', 'Equipe', '#/equipe'] : ['minha', 'Minha comissão', '#/minha'], ['aj', 'Ajustes', '#/ajustes']];
+    const atual = (k) => r.nome === k || (r.nome === 'ajustes' && k === 'aj') || (ehImob() && r.nome === 'minha' && k === 'equipe');
+    $('#nav').innerHTML = itens.map((i) => '<a href="' + i[2] + '"' + (atual(i[0]) ? ' aria-current="page"' : '') + '><span class="ic">' + ICONS[i[0]] + (i[0] === 'lem' && n ? '<b class="cont" aria-label="' + n + ' para hoje ou atrasados">' + (n > 99 ? '99+' : n) + '</b>' : '') + '</span>' + i[1] + '</a>').join('');
   }
   function parseRota() {
     const h = location.hash.replace(/^#\/?/, '').split('/');
     const n = h[0] || 'emp';
     if (n === 'p') return { nome: 'p', arg: h.slice(1).join('/') };
-    if (n === 'sim' || n === 'com' || n === 'ajustes' || n === 'lem' || n === 'minha') return { nome: n, arg: h[1] };
+    if (n === 'sim' || n === 'com' || n === 'ajustes' || n === 'lem' || n === 'minha' || n === 'equipe') return { nome: n, arg: h[1] };
     return { nome: 'emp', arg: h[1] };
   }
   let ultimaRota = '';
@@ -639,6 +821,7 @@
     else if (r.nome === 'com') h = viewCom();
     else if (r.nome === 'lem') h = viewLem();
     else if (r.nome === 'minha') h = viewMinha();
+    else if (r.nome === 'equipe') h = ehImob() ? viewEquipe() : viewMinha();
     else if (r.nome === 'ajustes') h = viewAjustes();
     else h = r.arg ? viewEmpDetalhe(r.arg) : viewEmpLista();
     $('#app').innerHTML = h;
@@ -659,7 +842,7 @@
     switch (act) {
       case 'fechar': fecharSheet(); break;
       case 'confirmar-ok': { const f = confirmFn; confirmFn = null; if (f) f(); break; }
-      case 'perfil': ui.perfil = el.dataset.p; ajustarUi(); salvarUi(); render(); break;
+      case 'perfil-ir': ui.perfil = el.dataset.p; ajustarUi(); salvarUi(); window.scrollTo(0, 0); render(); toast('Agora você vê como ' + nomeImob(ui.perfil.slice(5)) + '.'); break;
       case 'emp-ver': location.hash = '#/emp/' + id; break;
       case 'emp-novo': sheetEmp(''); break;
       case 'emp-editar': sheetEmp(id); break;
@@ -728,16 +911,33 @@
       case 'tx-add': $('#tx-lista').insertAdjacentHTML('beforeend', txRow()); break;
       case 'tx-del': { if ($$('#tx-lista .tx-row').length > 1) el.closest('.tx-row').remove(); else toast('Mantenha ao menos uma faixa.'); break; }
       case 'aj-salvar': salvarAjustes(); break;
-      case 'cor-add': {
-        const n = $('#a-novo').value.trim();
-        if (!n) { toast('Digite o nome.'); break; }
-        if (db.ajustes.corretores.some((x) => x.toLowerCase() === n.toLowerCase())) { toast('Esse nome já está na lista.'); break; }
-        db.ajustes.corretores.push(n); salvar(); ajustarUi(); render(); toast('Corretor adicionado.'); break;
+      case 'imob-nova': sheetImob(''); break;
+      case 'imob-editar': sheetImob(id); break;
+      case 'imob-salvar': salvarImob(id); break;
+      case 'imob-apagar': apagarImobFluxo(id); break;
+      case 'imob-mover': {
+        const para = $('#mv-para').value, i = E.imobPorId(db, id), dest = E.imobPorId(db, para); if (!i || !dest) break;
+        confirmar('Mover e apagar?', 'As vendas e empreendimentos de "' + i.nome + '" passam para "' + dest.nome + '", e "' + i.nome + '" é apagada. Não dá para desfazer.', 'Mover e apagar', () => {
+          db = E.apagarImob(E.moverVendas(db, id, para), id); ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Vendas movidas para ' + dest.nome + '.');
+        }); break;
       }
-      case 'cor-del': {
-        const n = el.dataset.nome;
-        if (db.vendas.some((v) => v.corretor === n || v.captador === n)) { toast('Esse corretor tem vendas registradas e não pode ser removido.'); break; }
-        db.ajustes.corretores = db.ajustes.corretores.filter((x) => x !== n); salvar(); ajustarUi(); salvarUi(); render(); break;
+      case 'vinc-abrir': sheetVincular(); break;
+      case 'vinc-salvar': {
+        const c = E.corPorId(db, $('#vc-cor').value), pc = pctOpc($('#vc-pct').value); if (!c) break;
+        if (!pc.ok) { $('#vc-erro').innerHTML = '<div class="alerta erro">A parte do corretor deve ficar entre 0 e 100%.</div>'; break; }
+        const nv = E.vincular(c, imobAtual().id, $('#vc-desde').value, pc.v);
+        db.corretores = db.corretores.map((x) => (x.id === c.id ? nv : x)); salvar(); fecharSheet(); render(); toast(c.nome + ' vinculado a ' + imobAtual().nome + '.'); break;
+      }
+      case 'cor-novo': sheetCorretor('', el.dataset.imob || ''); break;
+      case 'cor-editar': sheetCorretor(id); break;
+      case 'cor-salvar': salvarCorretor(id); break;
+      case 'cor-comissao': ui.minha = el.dataset.nome; salvarUi(); location.hash = '#/minha'; break;
+      case 'cor-desv': {
+        const c = E.corPorId(db, id), im = imobAtual(); if (!c) break;
+        const n = E.vendasDoCorretor(E.vendasDaImob(db.vendas, im.id), c).length;
+        confirmar('Desvincular ' + c.nome + '?', c.nome + ' deixa de aparecer nas vendas novas de ' + im.nome + '.' + (n ? ' As ' + n + ' venda(s) já registradas continuam com as parcelas e a parte dele.' : ''), 'Desvincular', () => {
+          db.corretores = db.corretores.map((x) => (x.id === id ? E.desvincular(x, im.id) : x)); ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Desvinculado.');
+        }); break;
       }
       case 'exportar': exportar(); break;
       case 'restaurar': confirmar('Restaurar dados de exemplo?', 'Todos os dados atuais serão substituídos pelos dados de exemplo. Exporte um backup antes se precisar.', 'Restaurar', () => { db = normalizar(S.make(hoje())); ui.sim = { empId: '', unitId: '', renda: '', cliente: '' }; ajustarUi(); salvar(); salvarUi(); fecharSheet(); location.hash = '#/emp'; render(); toast('Dados de exemplo restaurados.'); }); break;
@@ -746,7 +946,15 @@
   });
   function aoMudar(ev) {
     const el = ev.target;
-    if (el.id === 'quem') { ui.corretor = el.value; salvarUi(); render(); return; }
+    if (el.id === 'perfil') { ui.perfil = el.value; ajustarUi(); salvarUi(); if (/^#\/(equipe|emp\/)/.test(location.hash) || (location.hash === '#/minha' && ehImob())) location.hash = ehImob() ? '#/equipe' : '#/minha'; render(); return; }
+    if (el.id === 'v-imob') {
+      const i = el.value;
+      $('#v-emp').innerHTML = optsEmpImob(i, ''); $('#v-outro').hidden = false; $('#v-un').innerHTML = '<option value="">Sem tabela</option>';
+      if ($('#v-cor').tagName === 'SELECT') $('#v-cor').innerHTML = optsCor(i, '');
+      $('#v-cap').innerHTML = optsCap(i, '');
+      aplicarPadraoVenda(); return;
+    }
+    if (el.id === 'v-cor') { aplicarPadraoVenda(); return; }
     if (el.id === 'minha-quem') { ui.minha = el.value; salvarUi(); render(); return; }
     if (el.id === 'imp') { importar(el.files && el.files[0]); el.value = ''; return; }
     if (el.dataset && el.dataset.sim) {
