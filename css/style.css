@@ -21,7 +21,7 @@ p{margin:.35rem 0}
 #app{padding:14px 16px 8px;max-width:720px;margin:0 auto}
 .rodape{max-width:720px;margin:0 auto;padding:6px 16px 14px;text-align:center;color:var(--muted);font-size:.78rem}
 .nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:20}
-.nav a{flex:1;text-align:center;text-decoration:none;color:var(--muted);font-size:.72rem;padding:8px 2px 9px;display:flex;flex-direction:column;align-items:center;gap:3px}
+.nav a{flex:1;min-width:0;text-align:center;text-decoration:none;color:var(--muted);font-size:.62rem;line-height:1.15;padding:7px 1px 8px;display:flex;flex-direction:column;align-items:center;gap:3px}
 .nav a svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nav a[aria-current=page]{color:var(--navy);font-weight:600}
 .cab{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 12px}
@@ -98,3 +98,25 @@ body.travado{overflow:hidden}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 [hidden]{display:none!important}
 .alerta.erro,.alerta.atencao,.alerta.info{margin:8px 0}
+/* v2: lembretes, parcelas, minha comissao */
+.nav .ic{position:relative;display:inline-block;line-height:0}
+.nav .cont{position:absolute;top:-4px;right:-10px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--navy);color:#fff;font-size:.62rem;font-weight:600;line-height:17px;text-align:center}
+.lem-tit{font-size:1rem;margin:16px 0 8px}
+.vazio.peq{padding:10px;font-size:.88rem;background:var(--card);border:1px dashed var(--line);border-radius:var(--r);margin-bottom:12px}
+.num4{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.num4 .card{margin-bottom:0}
+.num4 + .card,.num4{margin-bottom:12px}
+.parte{margin:6px 0}
+.parte-l{display:flex;justify-content:space-between;gap:8px;font-size:.85rem}
+.parte-l .v{font-weight:600;color:var(--navy);white-space:nowrap}
+.barra{height:8px;background:#eceae4;border-radius:4px;overflow:hidden;margin-top:3px}
+.barra span{display:block;height:100%;background:#a9b3bf;border-radius:4px}
+.barra span.eu{background:var(--green)}
+.parc{border-bottom:1px solid var(--line);padding:8px 0}
+.parc-l{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.parc-l .v{font-weight:600;color:var(--navy);text-align:right;white-space:nowrap}
+.parc-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
+label.check{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:.9rem}
+label.check input{width:auto}
+#depois.foco{border-color:var(--green);background:var(--green-bg)}
+details.card summary{cursor:pointer;color:var(--navy);font-weight:600}

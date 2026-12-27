@@ -90,17 +90,25 @@
 
   // pct: {corretor, captador, imobiliaria} somando 100. A imobiliaria fica com o resto dos centavos.
   function ratear(total, pct) {
-    const a = Number(pct.corretor) || 0, b = Number(pct.captador) || 0, c = Number(pct.imobiliaria) || 0;
-    if (a < 0 || b < 0 || c < 0 || Math.abs(a + b + c - 100) > 0.001) throw new Error('O rateio precisa somar 100%.');
+    const a = Number(pct.corretor) || 0, b = Number(pct.captador) || 0, c = Number(pct.imobiliaria) || 0, d = Number(pct.parceiro) || 0;
+    if (a < 0 || b < 0 || c < 0 || d < 0 || Math.abs(a + b + c + d - 100) > 0.001) throw new Error('O rateio precisa somar 100%.');
     const cents = Math.round(total * 100);
     const cor = Math.round((cents * a) / 100);
     const cap = Math.round((cents * b) / 100);
-    const imo = cents - cor - cap;
-    return { corretor: cor / 100, captador: cap / 100, imobiliaria: imo / 100 };
+    const par = Math.round((cents * d) / 100);
+    const imo = cents - cor - cap - par;
+    const out = { corretor: cor / 100, captador: cap / 100, imobiliaria: imo / 100 };
+    if (d > 0 || 'parceiro' in pct) out.parceiro = par / 100;
+    return out;
   }
 
+  // Recebimentos efetivos: parcelas marcadas como recebidas (v2) ou a lista antiga de recebimentos (v1).
+  function recebidos(venda) {
+    if (Array.isArray(venda.parcelas)) return venda.parcelas.filter((p) => p && p.recebida).map((p) => ({ data: p.recebidaEm || p.data, valor: p.valor }));
+    return venda.recebimentos || [];
+  }
   function totalRecebido(venda) {
-    return r2((venda.recebimentos || []).reduce((s, r) => s + (Number(r.valor) || 0), 0));
+    return r2(recebidos(venda).reduce((s, r) => s + (Number(r.valor) || 0), 0));
   }
   function statusVenda(venda) {
     const total = comissaoTotal(venda.valor, venda.pct);
@@ -119,10 +127,10 @@
       const total = comissaoTotal(v.valor, v.pct);
       if (!(total > 0)) continue;
       const partes = ratear(total, v.rateio);
-      const alvo = [[v.corretor || 'Sem corretor', partes.corretor], [v.captador || 'Imobiliária', partes.captador], ['Imobiliária', partes.imobiliaria]];
+      const alvo = [[v.corretor || 'Sem corretor', partes.corretor], [v.captador || 'Imobiliária', partes.captador], ['Imobiliária', partes.imobiliaria], [v.parceiro || 'Parceiro', partes.parceiro || 0]];
       const rec = totalRecebido(v);
       const f = Math.min(1, rec / total);
-      const doMes = (v.recebimentos || []).filter((r) => String(r.data || '').slice(0, 7) === mes).reduce((s, r) => s + (Number(r.valor) || 0), 0);
+      const doMes = recebidos(v).filter((r) => String(r.data || '').slice(0, 7) === mes).reduce((s, r) => s + (Number(r.valor) || 0), 0);
       const fm = doMes / total;
       for (const [nome, valor] of alvo) {
         if (!(valor > 0)) continue;

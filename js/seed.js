@@ -5,6 +5,14 @@
     const t = new Date(iso + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + d);
     return t.toISOString().slice(0, 10);
   }
+  function p(id, descricao, dias, valor, recebida) {
+    return { id, descricao, data: addDias(H, dias), valor, recebida, recebidaEm: recebida ? addDias(H, dias) : '', pagador: '' };
+  }
+  function c(id, apelido, whats, empNome, etapa, obs, dias, hist) {
+    return { id, apelido, whats, empNome, etapa, obs, proximo: addDias(H, dias), ativo: true, corretor: 'Ana Souza',
+      historico: hist.map(([d, e]) => ({ data: addDias(H, d), etapa: e, acao: 'contato' })) };
+  }
+  let H = '';
   root.Seed = {
     hoje() {
       const d = new Date();
@@ -12,8 +20,9 @@
       return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
     },
     make(hoje) {
+      H = hoje;
       return {
-        versao: 1,
+        versao: 2,
         empreendimentos: [
           {
             id: 'e1', construtora: 'Construtora A', nome: 'Residencial Parque das Mangueiras', bairro: 'Portão', cidade: 'Lauro de Freitas',
@@ -48,10 +57,24 @@
           }
         ],
         vendas: [
-          { id: 'v1', cliente: 'Casal Silva', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '2 quartos, 41,5 m²', valor: 215000, pct: 4, corretor: 'Ana Souza', captador: 'Carlos Lima', rateio: { corretor: 50, captador: 10, imobiliaria: 40 }, data: addDias(hoje, -40), recebimentos: [{ id: 'r1', data: addDias(hoje, -12), valor: 4300 }, { id: 'r2', data: addDias(hoje, -2), valor: 4300 }] },
-          { id: 'v2', cliente: 'Dona Marta', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos, 38,9 m²', valor: 199000, pct: 4, corretor: 'Carlos Lima', captador: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40 }, data: addDias(hoje, -25), recebimentos: [{ id: 'r3', data: addDias(hoje, -3), valor: 3980 }] },
-          { id: 'v3', cliente: 'João (Cabula)', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos (suíte), 43,6 m²', valor: 227000, pct: 4, corretor: 'Ana Souza', captador: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40 }, data: addDias(hoje, -9), recebimentos: [] },
-          { id: 'v4', cliente: 'Família Rocha', empId: 'e3', empNome: 'Condomínio Vista Verde', unidade: '3 quartos, 61 m²', valor: 318000, pct: 4, corretor: 'Carlos Lima', captador: 'Ana Souza', rateio: { corretor: 50, captador: 10, imobiliaria: 40 }, data: addDias(hoje, -70), recebimentos: [{ id: 'r4', data: addDias(hoje, -45), valor: 12720 }] }
+          { id: 'v1', cliente: 'Casal Silva', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '2 quartos, 41,5 m²', valor: 215000, pct: 4, corretor: 'Ana Souza', captador: 'Carlos Lima', parceiro: '', rateio: { corretor: 50, captador: 10, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -40),
+            parcelas: [p('p1', '1ª parcela', -12, 4300, true), p('p2', '2ª parcela', -2, 4300, true)] },
+          { id: 'v2', cliente: 'Dona Marta', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos, 38,9 m²', valor: 199000, pct: 4, corretor: 'Carlos Lima', captador: '', parceiro: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -25),
+            parcelas: [p('p3', '1ª parcela', -3, 3980, true), p('p4', '2ª parcela', 27, 3980, false)] },
+          { id: 'v3', cliente: 'João (Cabula)', empId: 'e2', empNome: 'Mirante das Palmeiras', unidade: '2 quartos (suíte), 43,6 m²', valor: 227000, pct: 4, corretor: 'Ana Souza', captador: '', parceiro: '', rateio: { corretor: 60, captador: 0, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -9),
+            parcelas: [p('p5', 'Assinatura do contrato', -4, 4540, false), p('p6', 'Aprovação do banco', 21, 4540, false)] },
+          { id: 'v4', cliente: 'Família Rocha', empId: 'e3', empNome: 'Condomínio Vista Verde', unidade: '3 quartos, 61 m²', valor: 318000, pct: 4, corretor: 'Carlos Lima', captador: 'Ana Souza', parceiro: '', rateio: { corretor: 50, captador: 10, imobiliaria: 40, parceiro: 0 }, data: addDias(hoje, -70),
+            parcelas: [p('p7', 'Parcela única', -45, 12720, true)] },
+          // Venda em parceria: outro corretor trouxe o cliente e fica com parte da comissao.
+          { id: 'v5', cliente: 'Rafael e Bia', empId: 'e1', empNome: 'Residencial Parque das Mangueiras', unidade: '3 quartos, 54,8 m²', valor: 279000, pct: 5, corretor: 'Ana Souza', captador: '', parceiro: 'Paulo Mendes (parceiro)', rateio: { corretor: 35, captador: 0, imobiliaria: 40, parceiro: 25 }, data: addDias(hoje, -6),
+            parcelas: [p('p8', '1ª parcela', 9, 6975, false), p('p9', '2ª parcela', 39, 6975, false)] }
+        ],
+        contatos: [
+          c('c1', 'Bruna', '71 99876-1234', 'Mirante das Palmeiras', 'simulacao', 'Ganha cerca de R$ 4 mil, quer 2 quartos.', 0, [[-5, 'novo']]),
+          c('c2', 'Seu Antônio', '', 'Condomínio Vista Verde', 'documentos', 'Falta o comprovante de renda.', -2, [[-9, 'novo'], [-4, 'simulacao']]),
+          c('c3', 'Lívia', '71 98765-4321', 'Residencial Parque das Mangueiras', 'novo', 'Veio pela indicação da Dona Marta.', 1, []),
+          c('c4', 'Marcos e Jéssica', '71 99123-4567', 'Mirante das Palmeiras', 'aprovacao', 'Análise na Caixa desde a semana passada.', 3, [[-12, 'novo'], [-8, 'simulacao'], [-5, 'documentos']]),
+          c('c5', 'Dona Célia', '', 'Residencial Parque das Mangueiras', 'assinatura', 'Prefere conversar depois das 18h.', 6, [[-20, 'novo'], [-10, 'aprovacao']])
         ],
         ajustes: {
           imobiliaria: 'Imobiliária Exemplo',
@@ -59,7 +82,8 @@
           taxas: [{ ate: 2850, taxa: 4.25 }, { ate: 4700, taxa: 5.5 }, { ate: 8600, taxa: 7.66 }, { ate: 12000, taxa: 10 }],
           sistema: 'price', prazo: 420, pctFin: 80, pctRenda: 30,
           comissaoPadrao: 4, rateioPadrao: { corretor: 50, captador: 10, imobiliaria: 40 },
-          corretores: ['Ana Souza', 'Carlos Lima']
+          corretores: ['Ana Souza', 'Carlos Lima'],
+          modelos: null // null = modelos padrao (Regras.MODELOS); o corretor pode editar em Ajustes
         }
       };
     }
