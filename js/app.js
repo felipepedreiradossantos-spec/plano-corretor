@@ -1,7 +1,7 @@
 /* Plano Corretor (versao de demonstracao). HTML + JS puro, dados no localStorage. */
 (function () {
   'use strict';
-  const C = window.Calc, S = window.Seed, R = window.Regras, E = window.Equipe;
+  const C = window.Calc, S = window.Seed, R = window.Regras, E = window.Equipe, L = window.Leads;
   const KEY = 'planocorretor.v1', UIKEY = 'planocorretor.ui.v1';
 
   // ---------- util ----------
@@ -44,20 +44,22 @@
       unidades: (Array.isArray(e.unidades) ? e.unidades : []).filter((u) => u && typeof u === 'object').map((u) => ({ id: String(u.id || uid()), tipologia: String(u.tipologia || ''), m2: Number(u.m2) || 0, preco: Number(u.preco) || 0, avaliacao: Number(u.avaliacao) || 0 }))
     }));
     const vendas = d.vendas.filter((v) => { try { C.ratear(1, v.rateio); return true; } catch (e) { return false; } });
-    return { versao: 3, imobiliarias: d.imobiliarias, corretores: d.corretores, empreendimentos: emps, vendas, contatos: d.contatos, ajustes: a };
+    // Versao 3 -> 4: leads e investimento em anuncio (backup antigo entra com as listas vazias).
+    return L.migrarV4({ versao: 3, imobiliarias: d.imobiliarias, corretores: d.corretores, empreendimentos: emps, vendas, contatos: d.contatos, ajustes: a, leads: d.leads, investimentos: d.investimentos }, uid);
   }
 
   let db, ui;
   function carregar() {
     let d = null;
     try { const raw = lsGet(KEY); if (raw) d = normalizar(JSON.parse(raw)); } catch (e) { d = null; }
-    const migrou = d && (function () { try { return JSON.parse(lsGet(KEY)).versao !== 3; } catch (e) { return false; } })();
+    const migrou = d && (function () { try { return JSON.parse(lsGet(KEY)).versao !== 4; } catch (e) { return false; } })();
     db = d || normalizar(S.make(S.hoje()));
     if (!d || migrou) salvar();
     let u = {};
     try { const raw = lsGet(UIKEY); if (raw) u = JSON.parse(raw) || {}; } catch (e) { u = {}; }
     ui = Object.assign({ perfil: '', corretor: '', minha: '', sim: { empId: '', unitId: '', renda: '', cliente: '' } }, u);
     if (!ui.sim || typeof ui.sim !== 'object') ui.sim = { empId: '', unitId: '', renda: '', cliente: '' };
+    ui.leads = Object.assign({ mes: '', etapa: '', cor: '', mesPainel: '' }, ui.leads && typeof ui.leads === 'object' ? ui.leads : {});
     ajustarUi();
   }
   function salvar() { try { lsSet(KEY, JSON.stringify(db)); } catch (e) { storageOk = false; } }
@@ -362,15 +364,16 @@
     $('#v-fonte').textContent = textoFonte(imobId, corId);
     atualizarSoma();
   }
-  function sheetVenda(id) {
+  function sheetVenda(id, preset) {
     const e0 = id ? db.vendas.find((x) => x.id === id) : null;
+    const pr = !e0 && preset ? preset : null;
     const imobs = imobsVisiveis();
     if (!imobs.length) { toast('Este corretor não está vinculado a nenhuma imobiliária.'); return; }
-    const imobId = e0 ? e0.imobId : imobs[0].id;
-    const corId = e0 ? (e0.corretorId || ((db.corretores.find((c) => c.nome === e0.corretor) || {}).id || '')) : (ehImob() ? ((corsDaImob(imobId)[0] || {}).id || '') : corAtual().id);
+    const imobId = e0 ? e0.imobId : (pr && imobs.some((i) => i.id === pr.imobId) ? pr.imobId : imobs[0].id);
+    const corId = e0 ? (e0.corretorId || ((db.corretores.find((c) => c.nome === e0.corretor) || {}).id || '')) : (pr && pr.corretorId && ehImob() ? pr.corretorId : ehImob() ? ((corsDaImob(imobId)[0] || {}).id || '') : corAtual().id);
     const pd = E.padraoVenda(db, imobId, corId);
     const empsI = db.empreendimentos.filter((x) => x.imobId === imobId);
-    const v = e0 || { cliente: '', empId: empsI[0] ? empsI[0].id : '', empNome: '', unidade: '', valor: '', pct: pd.pct, captador: '', parceiro: '', rateio: pd.rateio, data: hoje() };
+    const v = e0 || { cliente: pr ? pr.cliente : '', empId: empsI[0] ? empsI[0].id : '', empNome: '', unidade: '', valor: '', pct: pd.pct, captador: '', parceiro: '', rateio: pd.rateio, data: hoje() };
     const em = emp(v.empId);
     const lista = imobs.concat(imobs.some((i) => i.id === imobId) ? [] : [E.imobPorId(db, imobId)].filter(Boolean));
     const imobSel = lista.length > 1
@@ -379,7 +382,7 @@
     const corSel = ehImob()
       ? '<label>Corretor</label><select id="v-cor">' + optsCor(imobId, corId) + '</select>'
       : '<input type="hidden" id="v-cor" value="' + esc(corId) + '"><label>Corretor</label><input value="' + esc(nomeCor()) + '" disabled>';
-    abrirSheet('<h2>' + (e0 ? 'Editar venda' : 'Registrar venda') + '</h2><div id="v-erro"></div>' + imobSel +
+    abrirSheet('<h2>' + (e0 ? 'Editar venda' : 'Registrar venda') + '</h2><div id="v-erro"></div>' + (pr && pr.leadId ? '<input type="hidden" id="v-lead" value="' + esc(pr.leadId) + '"><p class="sub">Venda do lead "' + esc(pr.cliente) + '".</p>' : '') + imobSel +
       '<label>Cliente (apelido, sem CPF nem telefone)</label><input id="v-cli" maxlength="40" value="' + esc(v.cliente) + '" placeholder="Ex.: Casal Silva">' +
       '<label>Empreendimento</label><select id="v-emp">' + optsEmpImob(imobId, v.empId) + '</select>' +
       '<div id="v-outro" ' + (em ? 'hidden' : '') + '><label>Nome do empreendimento</label><input id="v-empnome" maxlength="80" value="' + esc(v.empNome) + '"></div>' +
@@ -419,7 +422,207 @@
     try { C.ratear(1, v.rateio); } catch (err) { return erro(err.message); }
     const i = db.vendas.findIndex((x) => x.id === v.id);
     if (i >= 0) { v.parcelas = db.vendas[i].parcelas || []; db.vendas[i] = v; } else db.vendas.push(v);
+    const lid = $('#v-lead') && $('#v-lead').value, ld = lid && db.leads.find((x) => x.id === lid);
+    if (ld) { ld.vendaId = v.id; ld.etapa = 'venda'; }
     salvar(); fecharSheet(); render(); toast('Venda salva.');
+  }
+
+  // ---------- leads (v4) ----------
+  const ETAPA_CHIP = { novo: '', atendimento: '', simulacao: '', visita: '', venda: 'verde', perdido: 'cinza' };
+  const corNome = (id) => { const c = E.corPorId(db, id); return c ? c.nome : ''; };
+  function leadsVisiveis() {
+    return ehImob() ? L.leadsDaImob(db.leads, imobAtual().id) : L.leadsDoCorretor(db.leads, corAtual().id);
+  }
+  function leadsFiltrados() {
+    const f = ui.leads;
+    return leadsVisiveis().filter((l) => (!f.mes || L.mesDe(l.chegada) === f.mes) && (!f.etapa || l.etapa === f.etapa) && (!ehImob() || !f.cor || (f.cor === '-' ? !l.corretorId : l.corretorId === f.cor)))
+      .sort((a, b) => (L.semContato(b, hoje()) - L.semContato(a, hoje())) || String(b.chegada).localeCompare(String(a.chegada)));
+  }
+  function optsMeses(sel, todos) {
+    return (todos ? '<option value="">Todos os meses</option>' : '') + L.mesesDisponiveis(db, hoje()).map((m) => '<option value="' + m + '"' + (m === sel ? ' selected' : '') + '>' + esc(E.rotuloMes(m)) + '</option>').join('');
+  }
+  const optsDe = (obj, sel) => Object.keys(obj).map((k) => '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + esc(obj[k]) + '</option>').join('');
+  function abasLeads(atual) {
+    return '<div class="abas" role="tablist"><a href="#/leads" role="tab"' + (atual === 'lista' ? ' aria-selected="true"' : '') + '>Lista</a><a href="#/leads/painel" role="tab"' + (atual === 'painel' ? ' aria-selected="true"' : '') + '>Painel</a></div>';
+  }
+  function cabLeads(aba) { return '<div class="cab"><h1>Leads</h1><button class="btn peq" data-act="lead-novo">+ Novo lead</button></div>' + abasLeads(aba); }
+  function alertaSemContato(ls) {
+    if (!ls.length) return '';
+    const nomes = ls.slice(0, 3).map((l) => esc(l.apelido) + ' (' + L.diasSemContato(l, hoje()) + ' dias)').join(', ');
+    return '<div class="alerta atencao"><b>' + ls.length + ' lead(s) sem contato há mais de ' + L.DIAS_ALERTA + ' dias:</b> ' + nomes + (ls.length > 3 ? ' e mais ' + (ls.length - 3) : '') + '.</div>';
+  }
+  function cardLead(l) {
+    const dias = L.diasSemContato(l, hoje()), atraso = L.semContato(l, hoje());
+    const quem = ehImob() ? ' · ' + esc(corNome(l.corretorId) || 'sem corretor') : (imobsVisiveis().length > 1 ? ' · ' + esc(nomeImob(l.imobId)) : '');
+    return '<div class="card clic lead" data-act="lead-editar" data-id="' + esc(l.id) + '"><div class="lead-l"><h2>' + esc(l.apelido) + '</h2><span class="chip ' + ETAPA_CHIP[l.etapa] + '">' + esc(L.ETAPAS[l.etapa]) + '</span></div>' +
+      '<div class="sub">' + esc(L.ORIGENS[l.origem]) + (l.campanha ? ' · ' + esc(l.campanha) : '') + quem + '</div>' +
+      '<div class="mini">Chegou ' + esc(fmtData(l.chegada) || '—') + ' · último contato ' + esc(fmtData(l.ultimoContato) || 'nenhum') + (atraso ? ' <span class="chip aviso">' + dias + ' dias sem contato</span>' : '') + (l.etapa === 'venda' && !l.vendaId ? ' <span class="chip aviso">venda não registrada</span>' : '') + '</div>' +
+      (l.obs ? '<div class="mini">' + esc(l.obs) + '</div>' : '') + '</div>';
+  }
+  function viewLeads(arg) {
+    if (arg === 'painel') return ehImob() ? viewPainelImob() : viewPainelCorretor();
+    const f = ui.leads, todos = leadsVisiveis(), ls = leadsFiltrados();
+    let h = cabLeads('lista') + alertaSemContato(L.alertas(todos, hoje()));
+    const selCor = ehImob() ? '<div><label for="lf-cor">Corretor</label><select id="lf-cor"><option value="">Todos</option>' + corsDaImob(imobAtual().id).map((c) => '<option value="' + esc(c.id) + '"' + (c.id === f.cor ? ' selected' : '') + '>' + esc(c.nome) + '</option>').join('') + '<option value="-"' + (f.cor === '-' ? ' selected' : '') + '>Sem corretor</option></select></div>' : '';
+    h += '<div class="card filtros"><div class="grade' + (ehImob() ? '3' : '2') + '"><div><label for="lf-mes">Mês de chegada</label><select id="lf-mes">' + optsMeses(f.mes, true) + '</select></div>' +
+      '<div><label for="lf-etapa">Etapa</label><select id="lf-etapa"><option value="">Todas</option>' + optsDe(L.ETAPAS, f.etapa) + '</select></div>' + selCor + '</div>' +
+      '<div class="acoes"><label class="btn sec peq arq">Importar CSV<input type="file" id="lead-csv" accept=".csv,text/csv,text/plain"></label><button class="btn sec peq" data-act="csv-exportar">Exportar CSV' + (ls.length !== todos.length ? ' (' + ls.length + ')' : '') + '</button></div>' +
+      '<p class="nota">CSV com as colunas apelido, origem, campanha, data, corretor (vírgula ou ponto e vírgula). Sem CPF nem telefone.</p></div>';
+    h += '<p class="sub">' + ls.length + ' lead(s)' + (ls.length !== todos.length ? ' de ' + todos.length : '') + '.</p>';
+    if (!ls.length) h += '<div class="vazio">' + (todos.length ? 'Nenhum lead com estes filtros.' : 'Nenhum lead ainda. Cadastre ou importe um CSV.') + '</div>';
+    return h + ls.map(cardLead).join('');
+  }
+  function sheetLead(id) {
+    const l0 = id ? db.leads.find((x) => x.id === id) : null;
+    const imobs = imobsVisiveis();
+    if (!imobs.length) { toast('Este corretor não está vinculado a nenhuma imobiliária.'); return; }
+    const l = l0 || { apelido: '', origem: 'meta', campanha: '', imobId: imobs[0].id, corretorId: ehImob() ? '' : corAtual().id, chegada: hoje(), etapa: 'novo', ultimoContato: '', obs: '', vendaId: '' };
+    const imobSel = imobs.length > 1
+      ? '<label>Imobiliária</label><select id="l-imob">' + imobs.map((i) => '<option value="' + esc(i.id) + '"' + (i.id === l.imobId ? ' selected' : '') + '>' + esc(i.nome) + '</option>').join('') + '</select>'
+      : '<input type="hidden" id="l-imob" value="' + esc(imobs[0].id) + '">';
+    const corSel = ehImob()
+      ? '<label>Corretor (trocar aqui passa o lead para outro)</label><select id="l-cor"><option value="">Sem corretor</option>' + corsDaImob(l.imobId, l.corretorId).map((c) => '<option value="' + esc(c.id) + '"' + (c.id === l.corretorId ? ' selected' : '') + '>' + esc(c.nome) + '</option>').join('') + '</select>'
+      : '<input type="hidden" id="l-cor" value="' + esc(l.corretorId) + '">';
+    const venda = l.vendaId && db.vendas.find((v) => v.id === l.vendaId);
+    abrirSheet('<h2>' + (l0 ? 'Lead' : 'Novo lead') + '</h2><div id="l-erro"></div>' +
+      '<label>Apelido (sem CPF nem telefone)</label><input id="l-apelido" maxlength="40" value="' + esc(l.apelido) + '" placeholder="Ex.: Casal Pituaçu">' +
+      '<div class="grade2"><div><label>Origem</label><select id="l-origem">' + optsDe(L.ORIGENS, l.origem) + '</select></div><div><label>Campanha (opcional)</label><input id="l-camp" maxlength="60" value="' + esc(l.campanha) + '"></div></div>' +
+      imobSel + corSel +
+      '<div class="grade2"><div><label>Chegada</label><input id="l-cheg" type="date" value="' + esc(l.chegada) + '"></div><div><label>Etapa</label><select id="l-etapa">' + optsDe(L.ETAPAS, l.etapa) + '</select></div></div>' +
+      '<label>Último contato</label><div class="linha-in"><input id="l-ult" type="date" value="' + esc(l.ultimoContato) + '"><button type="button" class="btn sec peq" data-act="lead-hoje">Hoje</button></div>' +
+      '<label>Observação</label><textarea id="l-obs" maxlength="200">' + esc(l.obs) + '</textarea>' +
+      (venda ? '<div class="alerta">Venda registrada: ' + esc(venda.empNome || venda.cliente) + ', ' + brl(venda.valor) + '. <button class="btn sec peq" data-act="venda-ver" data-id="' + esc(venda.id) + '">Ver venda</button></div>' : '') +
+      (l0 && l.etapa === 'venda' && !venda ? '<div class="alerta atencao">Este lead está em Venda, mas a venda não foi registrada. <button class="btn sec peq" data-act="lead-venda" data-id="' + esc(l.id) + '">Registrar a venda</button></div>' : '') +
+      '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn" data-act="lead-salvar" data-id="' + esc(id || '') + '">Salvar</button></div>' +
+      (l0 ? '<div class="acoes"><button class="btn perigo peq" data-act="lead-apagar" data-id="' + esc(l0.id) + '">Apagar lead</button></div>' : ''));
+  }
+  function salvarLead(id) {
+    const erro = (m) => { $('#l-erro').innerHTML = '<div class="alerta erro">' + esc(m) + '</div>'; $('.sheet').scrollTop = 0; };
+    const l0 = id ? db.leads.find((x) => x.id === id) : null;
+    const bruto = $('#l-apelido').value.trim();
+    const n = L.normalizarLead({ id: id || uid(), apelido: bruto, origem: $('#l-origem').value, campanha: $('#l-camp').value, imobId: $('#l-imob').value, corretorId: $('#l-cor').value, chegada: $('#l-cheg').value, etapa: $('#l-etapa').value, ultimoContato: $('#l-ult').value, obs: $('#l-obs').value, vendaId: l0 ? l0.vendaId : '' }, uid);
+    if (!bruto || !n.apelido) return erro('Informe um apelido (sem CPF nem telefone).');
+    if (!n.chegada) return erro('Informe a data de chegada.');
+    if (!E.imobPorId(db, n.imobId)) return erro('Escolha a imobiliária.');
+    if (n.ultimoContato && n.ultimoContato < n.chegada) return erro('O último contato não pode ser antes da chegada.');
+    if (n.ultimoContato && n.ultimoContato > hoje()) return erro('O último contato não pode ser no futuro.');
+    const i = db.leads.findIndex((x) => x.id === n.id);
+    if (i >= 0) db.leads[i] = n; else db.leads.push(n);
+    salvar(); fecharSheet(); render();
+    const trocou = l0 && l0.corretorId !== n.corretorId;
+    toast(trocou ? 'Lead passado para ' + (corNome(n.corretorId) || 'ninguém (sem corretor)') + '.' : 'Lead salvo.' + (n.apelido !== bruto.replace(/\s+/g, ' ') ? ' Números tirados do apelido.' : ''));
+    if (n.etapa === 'venda' && !n.vendaId && (!l0 || l0.etapa !== 'venda')) {
+      confirmFn = () => leadParaVenda(n.id);
+      abrirSheet('<h2>Virou venda!</h2><p>Quer registrar a venda de "' + esc(n.apelido) + '" agora? Cliente, imobiliária e corretor já vão preenchidos.</p><div class="acoes"><button class="btn sec" data-act="fechar">Depois</button><button class="btn verde" data-act="confirmar-ok">Registrar a venda</button></div>', true);
+    }
+  }
+  function leadParaVenda(id) {
+    const l = db.leads.find((x) => x.id === id); if (!l) return;
+    sheetVenda('', Object.assign(L.vendaDoLead(l, db), { leadId: l.id }));
+  }
+  function exportarCSV() {
+    const ls = leadsFiltrados();
+    if (!ls.length) { toast('Nenhum lead para exportar.'); return; }
+    try {
+      const blob = new Blob(['﻿' + L.gerarCSV(ls, db)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = 'leads-' + hoje() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000); toast(ls.length + ' lead(s) exportado(s).');
+    } catch (e) { toast('Não foi possível gerar o arquivo neste navegador.'); }
+  }
+  // Importacao em duas etapas: le o arquivo, mostra a previa e so grava depois do "Importar".
+  let csvPendente = null;
+  function lerCsvLeads(file) {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast('Arquivo grande demais (máximo 2 MB).'); return; }
+    const rd = new FileReader();
+    rd.onload = () => { csvPendente = null; previaCsv(String(rd.result || ''), file.name); };
+    rd.onerror = () => toast('Não consegui ler o arquivo.');
+    rd.readAsText(file);
+  }
+  function previaCsv(texto, nome, imobEscolhida) {
+    const imobs = imobsVisiveis(); if (!imobs.length) { toast('Este corretor não está vinculado a nenhuma imobiliária.'); return; }
+    const imobId = imobEscolhida || imobs[0].id;
+    const cors = ehImob() ? E.corretoresDaImob(db, imobId) : [corAtual()];
+    const r = L.parseCSV(texto, cors);
+    csvPendente = { texto, nome, imobId, r };
+    if (!r.ok) { abrirSheet('<h2>Importar leads</h2><div class="alerta erro">' + esc(r.erro) + '</div><div class="acoes"><button class="btn sec" data-act="fechar">Fechar</button></div>', true); return; }
+    const max = 50, mostra = r.linhas.slice(0, max);
+    const st = (x) => (x.erro ? '<span class="chip aviso">não entra: ' + esc(x.erro) + '</span>' : x.avisos.length ? '<span class="mini">' + esc(x.avisos.join('; ')) + '</span>' : '<span class="chip verde">ok</span>');
+    abrirSheet('<h2>Importar leads: prévia</h2><p class="sub">' + esc(nome || 'arquivo') + '. Nada foi gravado ainda.</p>' +
+      (imobs.length > 1 ? '<label for="csv-imob">Os leads vão para a imobiliária</label><select id="csv-imob">' + imobs.map((i) => '<option value="' + esc(i.id) + '"' + (i.id === imobId ? ' selected' : '') + '>' + esc(i.nome) + '</option>').join('') + '</select>' : '<p class="sub">Vão para ' + esc(nomeImob(imobId)) + (ehImob() ? '' : ', com você como corretor') + '.</p>') +
+      '<div class="num"><div class="card"><div class="rot">Entram</div><div class="val">' + r.validas + '</div></div><div class="card"><div class="rot">Não entram</div><div class="val">' + r.comErro + '</div></div></div>' +
+      '<div class="rolar"><table class="tab"><thead><tr><th>Linha</th><th>Apelido</th><th>Origem</th><th>Chegada</th>' + (ehImob() ? '<th>Corretor</th>' : '') + '<th>Situação</th></tr></thead><tbody>' +
+      mostra.map((x) => '<tr><td>' + x.n + '</td><td>' + esc(x.apelido || '—') + '</td><td>' + esc(L.ORIGENS[x.origem]) + '</td><td>' + esc(fmtData(x.chegada) || 'hoje') + '</td>' + (ehImob() ? '<td>' + esc(x.corretorNome || '—') + '</td>' : '') + '<td>' + st(x) + '</td></tr>').join('') + '</tbody></table></div>' +
+      (r.linhas.length > max ? '<p class="nota">Mostrando ' + max + ' de ' + r.linhas.length + ' linhas.</p>' : '') +
+      '<p class="nota">Todos entram na etapa Novo. Leads repetidos não são detectados: confira antes.</p>' +
+      '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn" data-act="csv-confirmar"' + (r.validas ? '' : ' disabled') + '>Importar ' + r.validas + ' lead(s)</button></div>');
+  }
+  function confirmarCsv() {
+    const p = csvPendente; if (!p || !p.r.ok || !p.r.validas) return;
+    let novos = L.leadsDoImport(p.r.linhas, p.imobId, hoje(), uid);
+    if (!ehImob()) novos = novos.map((l) => Object.assign(l, { corretorId: corAtual().id }));
+    db.leads = db.leads.concat(novos); csvPendente = null;
+    ui.leads.mes = ''; ui.leads.etapa = ''; salvarUi(); salvar(); fecharSheet(); render(); toast(novos.length + ' lead(s) importado(s).');
+  }
+  // ---- investimento por origem e mes (so imobiliaria) ----
+  function sheetInvest(id, mesPreset) {
+    const i0 = id ? db.investimentos.find((x) => x.id === id) : null;
+    const v = i0 || { origem: 'meta', mes: mesPreset || mesAtual(), valor: '' };
+    abrirSheet('<h2>' + (i0 ? 'Editar investimento' : 'Lançar investimento') + '</h2><p class="sub">Quanto ' + esc(imobAtual().nome) + ' gastou em anúncio por origem no mês. Serve para o custo por lead e por venda.</p><div id="i-erro"></div>' +
+      '<div class="grade2"><div><label>Origem</label><select id="i-origem">' + optsDe(L.ORIGENS, v.origem) + '</select></div><div><label>Mês</label><input id="i-mes" type="month" value="' + esc(v.mes) + '"></div></div>' +
+      '<label>Valor investido (R$)</label><input id="i-valor" inputmode="decimal" value="' + esc(numStr(v.valor)) + '" placeholder="Ex.: 350">' +
+      '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn" data-act="inv-salvar" data-id="' + esc(id || '') + '">Salvar</button></div>' +
+      (i0 ? '<div class="acoes"><button class="btn perigo peq" data-act="inv-apagar" data-id="' + esc(i0.id) + '">Apagar</button></div>' : ''));
+  }
+  function salvarInvest(id) {
+    const erro = (m) => { $('#i-erro').innerHTML = '<div class="alerta erro">' + esc(m) + '</div>'; };
+    const txt = String($('#i-valor').value).trim();
+    const n = L.normalizarInvest({ id: id || uid(), imobId: imobAtual().id, origem: $('#i-origem').value, mes: $('#i-mes').value, valor: C.parseBRL(txt) }, uid);
+    if (!n.mes) return erro('Informe o mês (ano e mês).');
+    if (!txt || !(n.valor >= 0)) return erro('Informe o valor (pode ser 0).');
+    // Um lancamento por origem e mes: se ja existir outro, este valor substitui o antigo.
+    const igual = db.investimentos.find((x) => x.id !== n.id && x.imobId === n.imobId && x.origem === n.origem && x.mes === n.mes);
+    db.investimentos = db.investimentos.filter((x) => x !== igual);
+    const i = db.investimentos.findIndex((x) => x.id === n.id);
+    if (i >= 0) db.investimentos[i] = n; else db.investimentos.push(n);
+    ui.leads.mesPainel = n.mes; salvarUi(); salvar(); fecharSheet(); render();
+    toast(igual ? 'Valor de ' + L.ORIGENS[n.origem] + ' em ' + E.rotuloMes(n.mes) + ' atualizado.' : 'Investimento salvo.');
+  }
+  const custo = (v) => (v == null ? '—' : brl(v));
+  function filtroMesPainel() {
+    const m = ui.leads.mesPainel || mesAtual();
+    return { m, html: '<div class="card filtros"><label for="lp-mes" style="margin-top:0">Mês</label><select id="lp-mes">' + optsMeses(m, false) + '</select></div>' };
+  }
+  function viewPainelImob() {
+    const im = imobAtual(), f = filtroMesPainel(), p = L.painelImob(db, im.id, f.m, hoje());
+    let h = cabLeads('painel') + f.html + alertaSemContato(p.semContato);
+    h += '<div class="num num4"><div class="card"><div class="rot">Vendas no mês</div><div class="val">' + p.vendas + '</div><div class="mini">VGV ' + brl(p.vgv) + '</div></div>' +
+      '<div class="card"><div class="rot">Comissão a pagar</div><div class="val">' + brl(p.comissaoAPagar) + '</div><div class="mini">corretor, captador e parceiro</div></div>' +
+      '<div class="card"><div class="rot">Leads no mês</div><div class="val">' + p.leads + '</div><div class="mini">' + p.leadsVenda + (p.leadsVenda === 1 ? ' virou venda (' : ' viraram venda (') + pctStr(p.conversao) + ')</div></div>' +
+      '<div class="card"><div class="rot">Investimento</div><div class="val">' + brl(p.investimento) + '</div><div class="mini">por lead ' + custo(p.custoLead) + ' · por venda ' + custo(p.custoVenda) + '</div></div></div>';
+    h += '<div class="card"><h2>Por corretor</h2>' + (p.porCorretor.length ? '<div class="rolar"><table class="tab"><thead><tr><th>Corretor</th><th class="d">Leads</th><th class="d">Vendas</th><th class="d">Conv.</th><th class="d">Comissão</th></tr></thead><tbody>' +
+      p.porCorretor.map((x) => '<tr><td>' + esc(x.nome) + '</td><td class="d">' + x.leads + '</td><td class="d">' + x.vendas + '</td><td class="d">' + (x.leads ? pctStr(x.conversao) : '—') + '</td><td class="d">' + brl(x.comissao) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum corretor vinculado.</div>') +
+      '<p class="nota">Leads e vendas: leads que chegaram no mês e quantos deles estão em Venda. Comissão: a parte de cada um nas vendas registradas no mês.</p></div>';
+    h += '<div class="card"><h2>Por origem</h2>' + (p.porOrigem.length ? '<div class="rolar"><table class="tab"><thead><tr><th>Origem</th><th class="d">Leads</th><th class="d">Vendas</th><th class="d">Invest.</th><th class="d">Por lead</th></tr></thead><tbody>' +
+      p.porOrigem.map((x) => '<tr><td>' + esc(x.rotulo) + (x.custoVenda != null ? '<div class="mini">por venda ' + brl(x.custoVenda) + '</div>' : '') + '</td><td class="d">' + x.leads + '</td><td class="d">' + x.vendas + '</td><td class="d">' + (x.investimento ? brl(x.investimento) : '—') + '</td><td class="d">' + custo(x.custoLead) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="vazio">Sem leads nem investimento neste mês.</div>') + '</div>';
+    const invs = db.investimentos.filter((x) => x.imobId === im.id && x.mes === f.m);
+    h += '<div class="card"><div class="cab" style="margin:0 0 4px"><h2>Investimento em anúncio</h2><button class="btn sec peq" data-act="inv-novo" data-id="' + f.m + '">+ Lançar</button></div><p class="sub">' + esc(E.rotuloMes(f.m)) + '. Valor lançado à mão (o sistema ainda não lê o Meta nem o Google).</p>' +
+      (invs.length ? invs.map((x) => '<div class="linha clic" data-act="inv-editar" data-id="' + esc(x.id) + '"><span>' + esc(L.ORIGENS[x.origem]) + '</span><span class="v">' + brl(x.valor) + '</span></div>').join('') : '<div class="vazio">Nenhum investimento lançado neste mês.</div>') + '</div>';
+    return h;
+  }
+  function viewPainelCorretor() {
+    const c = corAtual(), f = filtroMesPainel(), p = L.painelCorretor(db, c.id, f.m, hoje()), res = E.resumoCorretor(db, c.id, hoje()), t = res.total;
+    let h = cabLeads('painel') + f.html + alertaSemContato(p.semContato);
+    h += '<div class="num num4"><div class="card"><div class="rot">Meus leads no mês</div><div class="val">' + p.leads + '</div><div class="mini">' + p.emAberto + ' em aberto no total</div></div>' +
+      '<div class="card"><div class="rot">Viraram venda</div><div class="val">' + p.vendas + '</div><div class="mini">' + (p.leads ? pctStr(p.conversao) + ' dos leads do mês' : 'sem leads no mês') + '</div></div>' +
+      '<div class="card"><div class="rot">Comissão a receber</div><div class="val">' + brl(t.aReceber) + '</div><div class="mini">todas as imobiliárias</div></div>' +
+      '<div class="card"><div class="rot">Próximo recebimento</div><div class="val">' + (t.proxima ? brl(t.proxima.valor) : '—') + '</div>' + (t.proxima ? '<div class="mini">' + esc(fmtData(t.proxima.data)) + ' · ' + esc(t.proxima.imobNome) + '</div>' : '') + '</div></div>';
+    if (t.porImob.length) h += '<div class="card"><h2>A receber por imobiliária</h2>' + t.porImob.map((x) => '<div class="linha"><span>' + esc(x.imobNome) + (x.atrasado > 0 ? '<div class="mini">atrasado ' + brl(x.atrasado) + '</div>' : '') + '</span><span class="v">' + brl(x.aReceber) + '</span></div>').join('') + '</div>';
+    const prox = E.linhaDoTempo(res.grupos).filter((m) => m.mes >= mesAtual() && (m.previsto + m.atrasado) > 0).slice(0, 4);
+    h += '<div class="card"><h2>Próximos recebimentos, mês a mês</h2>' + (prox.length ? prox.map((m) => '<div class="linha"><span>' + esc(E.rotuloMes(m.mes)) + '<div class="mini">' + m.itens.filter((i) => i.status !== 'recebida').length + ' parcela(s)</div></span><span class="v">' + brl(C.r2(m.previsto + m.atrasado)) + '</span></div>').join('') : '<div class="vazio">Nenhuma parcela prevista.</div>') +
+      '<p class="nota"><a href="#/minha">Ver tudo em Minha comissão</a></p></div>';
+    return h;
   }
 
   // ---------- lembretes ----------
@@ -629,7 +832,7 @@
   function apagarImobFluxo(id) {
     const i = E.imobPorId(db, id), chk = E.podeApagarImob(db, id); if (!i) return;
     if (chk.ultima) { toast('Mantenha ao menos uma imobiliária.'); return; }
-    const fim = (novo) => { db = novo; ajustarUi(); salvar(); salvarUi(); fecharSheet(); if (location.hash === '#/equipe' && !ehImob()) location.hash = '#/minha'; render(); toast('Imobiliária apagada.'); };
+    const fim = (novo) => { db = Object.assign({}, novo, { leads: (novo.leads || []).filter((l) => l.imobId !== id), investimentos: (novo.investimentos || []).filter((x) => x.imobId !== id) }); ajustarUi(); salvar(); salvarUi(); fecharSheet(); if (location.hash === '#/equipe' && !ehImob()) location.hash = '#/minha'; render(); toast('Imobiliária apagada.'); };
     if (chk.vendas > 0) {
       const outras = db.imobiliarias.filter((x) => x.id !== id);
       abrirSheet('<h2>Mover as vendas antes</h2><p class="sub">' + esc(i.nome) + ' tem ' + chk.vendas + ' venda(s)' + (chk.empreendimentos ? ' e ' + chk.empreendimentos + ' empreendimento(s)' : '') + '. Para não perder a comissão de ninguém, elas vão para outra imobiliária.</p>' +
@@ -637,7 +840,7 @@
         '<div class="acoes"><button class="btn sec" data-act="fechar">Cancelar</button><button class="btn perigo" data-act="imob-mover" data-id="' + esc(id) + '">Mover e apagar</button></div>', true);
       return;
     }
-    confirmar('Apagar imobiliária?', 'Apagar "' + i.nome + '"' + (chk.empreendimentos ? ', com ' + chk.empreendimentos + ' empreendimento(s) da tabela dela' : '') + '. Os corretores continuam cadastrados, só perdem o vínculo com ela. Não dá para desfazer.', 'Apagar', () => fim(E.apagarImob(db, id)));
+    confirmar('Apagar imobiliária?', 'Apagar "' + i.nome + '"' + (chk.empreendimentos ? ', com ' + chk.empreendimentos + ' empreendimento(s) da tabela dela' : '') + '. ' + (function () { const nl = db.leads.filter((l) => l.imobId === id).length; return nl ? 'Os ' + nl + ' lead(s) dela também são apagados. ' : ''; })() + 'Os corretores continuam cadastrados, só perdem o vínculo com ela. Não dá para desfazer.', 'Apagar', () => fim(E.apagarImob(db, id)));
   }
   function sheetVincular() {
     const im = imobAtual(), fora = db.corretores.filter((c) => c.ativo && !E.vinculo(c, im.id));
@@ -744,7 +947,7 @@
       let d = null;
       try { d = normalizar(JSON.parse(String(rd.result))); } catch (e) { d = null; }
       if (!d) { toast('Arquivo inválido: não parece um backup do Plano Corretor.'); return; }
-      confirmar('Importar backup?', 'Isso substitui os dados atuais (' + d.empreendimentos.length + ' empreendimentos, ' + d.vendas.length + ' vendas, ' + d.contatos.length + ' contatos do arquivo). Exporte antes se quiser guardar os atuais.', 'Importar', () => { db = d; ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Backup importado.'); });
+      confirmar('Importar backup?', 'Isso substitui os dados atuais (' + d.empreendimentos.length + ' empreendimentos, ' + d.vendas.length + ' vendas, ' + d.contatos.length + ' contatos e ' + d.leads.length + ' leads do arquivo). Exporte antes se quiser guardar os atuais.', 'Importar', () => { db = d; ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Backup importado.'); });
     };
     rd.onerror = () => toast('Não consegui ler o arquivo.');
     rd.readAsText(file);
@@ -785,27 +988,28 @@
     lem: '<svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 0 0 4 0"/></svg>',
     minha: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>',
     equipe: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 5.5a3 3 0 0 1 0 5M18 14c2 .6 3 2.4 3 5"/></svg>',
+    leads: '<svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>',
     aj: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'
   };
   function renderTopo() {
     const opt = (v, t) => '<option value="' + esc(v) + '"' + (ui.perfil === v ? ' selected' : '') + '>' + esc(t) + '</option>';
     $('#topo').className = 'topo';
-    $('#topo').innerHTML = '<div class="topo-l1"><span class="marca">Plano Corretor</span><span class="demo">demonstração</span></div>' +
+    $('#topo').innerHTML = '<div class="topo-l1"><span class="marca">Plano Corretor</span><span class="demo">demonstração</span><a class="engr" href="#/ajustes" aria-label="Ajustes"' + (parseRota().nome === 'ajustes' ? ' aria-current="page"' : '') + '>' + ICONS.aj + '</a></div>' +
       '<div class="quem"><label for="perfil">Ver como</label><select id="perfil">' +
       '<optgroup label="Imobiliárias">' + db.imobiliarias.map((i) => opt('imob:' + i.id, 'Imobiliária: ' + i.nome)).join('') + '</optgroup>' +
       '<optgroup label="Corretores">' + db.corretores.map((c) => opt('cor:' + c.id, 'Corretor: ' + c.nome + (c.ativo ? '' : ' (inativo)'))).join('') + '</optgroup></select></div>';
   }
   function renderNav(r) {
     const n = contarLembretes();
-    const itens = [['emp', 'Imóveis', '#/emp'], ['sim', 'Simular', '#/sim'], ['lem', 'Lembretes', '#/lem'], ['com', 'Comissões', '#/com'], ehImob() ? ['equipe', 'Equipe', '#/equipe'] : ['minha', 'Minha comissão', '#/minha'], ['aj', 'Ajustes', '#/ajustes']];
-    const atual = (k) => r.nome === k || (r.nome === 'ajustes' && k === 'aj') || (ehImob() && r.nome === 'minha' && k === 'equipe');
+    const itens = [['emp', 'Imóveis', '#/emp'], ['sim', 'Simular', '#/sim'], ['leads', 'Leads', '#/leads'], ['lem', 'Lembretes', '#/lem'], ['com', 'Comissões', '#/com'], ehImob() ? ['equipe', 'Equipe', '#/equipe'] : ['minha', 'Comissão', '#/minha']];
+    const atual = (k) => r.nome === k || (ehImob() && r.nome === 'minha' && k === 'equipe');
     $('#nav').innerHTML = itens.map((i) => '<a href="' + i[2] + '"' + (atual(i[0]) ? ' aria-current="page"' : '') + '><span class="ic">' + ICONS[i[0]] + (i[0] === 'lem' && n ? '<b class="cont" aria-label="' + n + ' para hoje ou atrasados">' + (n > 99 ? '99+' : n) + '</b>' : '') + '</span>' + i[1] + '</a>').join('');
   }
   function parseRota() {
     const h = location.hash.replace(/^#\/?/, '').split('/');
     const n = h[0] || 'emp';
     if (n === 'p') return { nome: 'p', arg: h.slice(1).join('/') };
-    if (n === 'sim' || n === 'com' || n === 'ajustes' || n === 'lem' || n === 'minha' || n === 'equipe') return { nome: n, arg: h[1] };
+    if (n === 'sim' || n === 'com' || n === 'ajustes' || n === 'lem' || n === 'minha' || n === 'equipe' || n === 'leads') return { nome: n, arg: h[1] };
     return { nome: 'emp', arg: h[1] };
   }
   let ultimaRota = '';
@@ -822,6 +1026,7 @@
     else if (r.nome === 'lem') h = viewLem();
     else if (r.nome === 'minha') h = viewMinha();
     else if (r.nome === 'equipe') h = ehImob() ? viewEquipe() : viewMinha();
+    else if (r.nome === 'leads') h = viewLeads(r.arg);
     else if (r.nome === 'ajustes') h = viewAjustes();
     else h = r.arg ? viewEmpDetalhe(r.arg) : viewEmpLista();
     $('#app').innerHTML = h;
@@ -856,7 +1061,7 @@
       case 'venda-ver': sheetVendaVer(id); break;
       case 'venda-editar': sheetVenda(id); break;
       case 'venda-salvar': salvarVenda(id); break;
-      case 'venda-apagar': { const v = db.vendas.find((x) => x.id === id); if (v) confirmar('Apagar venda?', 'Apagar o registro de "' + (v.cliente || 'cliente') + '" e suas parcelas. Não dá para desfazer.', 'Apagar', () => { db.vendas = db.vendas.filter((x) => x.id !== id); salvar(); fecharSheet(); render(); toast('Venda apagada.'); }); break; }
+      case 'venda-apagar': { const v = db.vendas.find((x) => x.id === id); if (v) confirmar('Apagar venda?', 'Apagar o registro de "' + (v.cliente || 'cliente') + '" e suas parcelas. Não dá para desfazer.', 'Apagar', () => { db.vendas = db.vendas.filter((x) => x.id !== id); db.leads.forEach((l) => { if (l.vendaId === id) l.vendaId = ''; }); salvar(); fecharSheet(); render(); toast('Venda apagada.'); }); break; }
       case 'parc-add': {
         const v = db.vendas.find((x) => x.id === id); if (!v) break;
         const data = $('#p-data').value, valor = C.parseBRL($('#p-val').value), rec = $('#p-rec').checked;
@@ -917,8 +1122,9 @@
       case 'imob-apagar': apagarImobFluxo(id); break;
       case 'imob-mover': {
         const para = $('#mv-para').value, i = E.imobPorId(db, id), dest = E.imobPorId(db, para); if (!i || !dest) break;
-        confirmar('Mover e apagar?', 'As vendas e empreendimentos de "' + i.nome + '" passam para "' + dest.nome + '", e "' + i.nome + '" é apagada. Não dá para desfazer.', 'Mover e apagar', () => {
-          db = E.apagarImob(E.moverVendas(db, id, para), id); ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Vendas movidas para ' + dest.nome + '.');
+        confirmar('Mover e apagar?', 'As vendas, empreendimentos e leads de "' + i.nome + '" passam para "' + dest.nome + '", e "' + i.nome + '" é apagada. Não dá para desfazer.', 'Mover e apagar', () => {
+          const mv = (x) => (x.imobId === id ? Object.assign({}, x, { imobId: para }) : x);
+          db = E.apagarImob(E.moverVendas(Object.assign({}, db, { leads: db.leads.map(mv), investimentos: db.investimentos.map(mv) }), id, para), id); ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Vendas movidas para ' + dest.nome + '.');
         }); break;
       }
       case 'vinc-abrir': sheetVincular(); break;
@@ -939,14 +1145,26 @@
           db.corretores = db.corretores.map((x) => (x.id === id ? E.desvincular(x, im.id) : x)); ajustarUi(); salvar(); salvarUi(); fecharSheet(); render(); toast('Desvinculado.');
         }); break;
       }
+      case 'lead-novo': sheetLead(''); break;
+      case 'lead-editar': sheetLead(id); break;
+      case 'lead-salvar': salvarLead(id); break;
+      case 'lead-hoje': $('#l-ult').value = hoje(); break;
+      case 'lead-venda': leadParaVenda(id); break;
+      case 'lead-apagar': { const l = db.leads.find((x) => x.id === id); if (l) confirmar('Apagar lead?', 'Apagar "' + l.apelido + '".' + (l.vendaId ? ' A venda registrada continua.' : '') + ' Não dá para desfazer.', 'Apagar', () => { db.leads = db.leads.filter((x) => x.id !== id); salvar(); fecharSheet(); render(); toast('Lead apagado.'); }); break; }
+      case 'csv-exportar': exportarCSV(); break;
+      case 'csv-confirmar': confirmarCsv(); break;
+      case 'inv-novo': sheetInvest('', id); break;
+      case 'inv-editar': sheetInvest(id); break;
+      case 'inv-salvar': salvarInvest(id); break;
+      case 'inv-apagar': { const x = db.investimentos.find((i) => i.id === id); if (x) confirmar('Apagar investimento?', 'Apagar ' + L.ORIGENS[x.origem] + ' em ' + E.rotuloMes(x.mes) + ' (' + brl(x.valor) + ').', 'Apagar', () => { db.investimentos = db.investimentos.filter((i) => i.id !== id); salvar(); fecharSheet(); render(); toast('Investimento apagado.'); }); break; }
       case 'exportar': exportar(); break;
-      case 'restaurar': confirmar('Restaurar dados de exemplo?', 'Todos os dados atuais serão substituídos pelos dados de exemplo. Exporte um backup antes se precisar.', 'Restaurar', () => { db = normalizar(S.make(hoje())); ui.sim = { empId: '', unitId: '', renda: '', cliente: '' }; ajustarUi(); salvar(); salvarUi(); fecharSheet(); location.hash = '#/emp'; render(); toast('Dados de exemplo restaurados.'); }); break;
+      case 'restaurar': confirmar('Restaurar dados de exemplo?', 'Todos os dados atuais (inclusive leads e investimentos) serão substituídos pelos dados de exemplo. Exporte um backup antes se precisar.', 'Restaurar', () => { db = normalizar(S.make(hoje())); ui.sim = { empId: '', unitId: '', renda: '', cliente: '' }; ui.leads = { mes: '', etapa: '', cor: '', mesPainel: '' }; ajustarUi(); salvar(); salvarUi(); fecharSheet(); location.hash = '#/emp'; render(); toast('Dados de exemplo restaurados.'); }); break;
       default: break;
     }
   });
   function aoMudar(ev) {
     const el = ev.target;
-    if (el.id === 'perfil') { ui.perfil = el.value; ajustarUi(); salvarUi(); if (/^#\/(equipe|emp\/)/.test(location.hash) || (location.hash === '#/minha' && ehImob())) location.hash = ehImob() ? '#/equipe' : '#/minha'; render(); return; }
+    if (el.id === 'perfil') { ui.perfil = el.value; ui.leads.cor = ''; ajustarUi(); salvarUi(); if (/^#\/(equipe|emp\/)/.test(location.hash) || (location.hash === '#/minha' && ehImob())) location.hash = ehImob() ? '#/equipe' : '#/minha'; render(); return; }
     if (el.id === 'v-imob') {
       const i = el.value;
       $('#v-emp').innerHTML = optsEmpImob(i, ''); $('#v-outro').hidden = false; $('#v-un').innerHTML = '<option value="">Sem tabela</option>';
@@ -957,6 +1175,14 @@
     if (el.id === 'v-cor') { aplicarPadraoVenda(); return; }
     if (el.id === 'minha-quem') { ui.minha = el.value; salvarUi(); render(); return; }
     if (el.id === 'imp') { importar(el.files && el.files[0]); el.value = ''; return; }
+    if (el.id === 'lead-csv') { lerCsvLeads(el.files && el.files[0]); el.value = ''; return; }
+    if (el.id === 'csv-imob') { if (csvPendente) previaCsv(csvPendente.texto, csvPendente.nome, el.value); return; }
+    if (el.id === 'lf-mes' || el.id === 'lf-etapa' || el.id === 'lf-cor' || el.id === 'lp-mes') {
+      ui.leads[{ 'lf-mes': 'mes', 'lf-etapa': 'etapa', 'lf-cor': 'cor', 'lp-mes': 'mesPainel' }[el.id]] = el.value; salvarUi(); render(); return;
+    }
+    if (el.id === 'l-imob' && $('#l-cor') && $('#l-cor').tagName === 'SELECT') {
+      $('#l-cor').innerHTML = '<option value="">Sem corretor</option>' + corsDaImob(el.value).map((c) => '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>').join(''); return;
+    }
     if (el.dataset && el.dataset.sim) {
       const k = el.dataset.sim;
       if (k === 'emp') { ui.sim.empId = el.value; ui.sim.unitId = ''; salvarUi(); render(); return; }
